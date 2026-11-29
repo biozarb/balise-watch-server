@@ -1,6 +1,6 @@
 {
  "produit": "AGRUME — axe des balises, figé (tous domaines)",
- "ecrit_le": "2026-11-02T07:20:39Z",
+ "ecrit_le": "2026-11-29T09:07:04Z",
  "domaines": {
   "nord-alpes": {
    "latmin": 43.7,
@@ -47,11 +47,11 @@
    "lonmax": 2.53
   }
  },
- "n": 1308,
+ "n": 1321,
  "n_par_domaine": {
-  "nord-alpes": 793,
-  "tarn-aveyron-herault": 113,
-  "pyrenees": 262,
+  "nord-alpes": 801,
+  "tarn-aveyron-herault": 115,
+  "pyrenees": 265,
   "hors domaine": 140
  },
  "n_hors_domaine": 137,
@@ -4048,6 +4048,46 @@
    "vue_le": "2026-09-22"
   },
   {
+   "id": "STATIC0503",
+   "source": "infoclimat",
+   "lat": 43.8391,
+   "lon": 3.2675,
+   "name": "infoclimat STATIC0503",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
+  },
+  {
+   "id": "STATIC0504",
+   "source": "infoclimat",
+   "lat": 42.909,
+   "lon": 2.673,
+   "name": "infoclimat STATIC0504",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
+  },
+  {
+   "id": "STATIC0507",
+   "source": "infoclimat",
+   "lat": 43.6359,
+   "lon": 3.8647,
+   "name": "infoclimat STATIC0507",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
+  },
+  {
+   "id": "STATIC0508",
+   "source": "infoclimat",
+   "lat": 45.1303,
+   "lon": 5.5892,
+   "name": "infoclimat STATIC0508",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
+  },
+  {
    "id": "ffvl-10",
    "source": "windsmobi",
    "lat": 45.4853,
@@ -4958,6 +4998,16 @@
    "vue_le": "2026-08-28"
   },
   {
+   "id": "ffvl-23",
+   "source": "windsmobi",
+   "lat": 42.8899,
+   "lon": 2.6887,
+   "name": "Mont Tauch",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
+  },
+  {
    "id": "ffvl-2309",
    "source": "windsmobi",
    "lat": 46.1298,
@@ -5296,6 +5346,16 @@
    "position_suspecte": false,
    "hors_domaine": false,
    "vue_le": "2026-08-28"
+  },
+  {
+   "id": "ffvl-2630",
+   "source": "windsmobi",
+   "lat": 44.2067,
+   "lon": 5.478,
+   "name": "Buc",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
   },
   {
    "id": "ffvl-2633",
@@ -5876,6 +5936,16 @@
    "position_suspecte": false,
    "hors_domaine": false,
    "vue_le": "2026-08-28"
+  },
+  {
+   "id": "ffvl-3498",
+   "source": "windsmobi",
+   "lat": 44.2529,
+   "lon": 5.5055,
+   "name": "La Trappe",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
   },
   {
    "id": "ffvl-35",
@@ -7016,6 +7086,16 @@
    "position_suspecte": false,
    "hors_domaine": false,
    "vue_le": "2026-08-28"
+  },
+  {
+   "id": "holfuy-1978",
+   "source": "windsmobi",
+   "lat": 46.3597,
+   "lon": 7.002,
+   "name": "CVL Leysin Kuklos",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
   },
   {
    "id": "holfuy-310",
@@ -8455,6 +8535,16 @@
    "position_suspecte": false,
    "hors_domaine": false,
    "vue_le": "2026-08-12"
+  },
+  {
+   "id": "413",
+   "source": "pioupiou",
+   "lat": 42.9646,
+   "lon": 1.5686,
+   "name": "Deco Prat d'Albis",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
   },
   {
    "id": "414",
@@ -10038,12 +10128,18 @@
   {
    "id": "1552",
    "source": "pioupiou",
-   "lat": 44.0415,
-   "lon": 5.4032,
+   "lat": 44.0347,
+   "lon": 5.3994,
    "name": "Saint Jean -La Peine",
    "position_suspecte": false,
    "hors_domaine": false,
-   "vue_le": "2026-08-16"
+   "vue_le": "2026-08-16",
+   "ancienne_position": [
+    44.0415,
+    5.4032
+   ],
+   "deplacee_le": "2026-11-29",
+   "deplacee_de_m": 815
   },
   {
    "id": "1553",
@@ -10593,7 +10689,7 @@
    "source": "pioupiou",
    "lat": 45.9448,
    "lon": 6.6822,
-   "name": "Windbird 1741",
+   "name": "Décollage de Varan",
    "position_suspecte": false,
    "hors_domaine": false,
    "vue_le": "2026-11-02"
@@ -11261,6 +11357,16 @@
    "vue_le": "2026-08-10"
   },
   {
+   "id": "2207",
+   "source": "pioupiou",
+   "lat": 46.2764,
+   "lon": 6.994,
+   "name": "Smith Paragliding Landing Field Villy",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
+  },
+  {
    "id": "2216",
    "source": "pioupiou",
    "lat": 43.5381,
@@ -11301,6 +11407,16 @@
    "vue_le": "2026-11-02"
   },
   {
+   "id": "2231",
+   "source": "pioupiou",
+   "lat": 45.6817,
+   "lon": 6.8982,
+   "name": " Col du Belvédère Sommet TK Bellecombe 2",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
+  },
+  {
    "id": "2338",
    "source": "pioupiou",
    "lat": 45.2397,
@@ -11325,7 +11441,7 @@
    "source": "pioupiou",
    "lat": 44.2529,
    "lon": 5.5055,
-   "name": "Windbird 2389",
+   "name": "SITE DE VOL LIBRE DE LA TRAPPE /MEVOUILLON",
    "position_suspecte": false,
    "hors_domaine": false,
    "vue_le": "2026-11-02"
@@ -11339,6 +11455,26 @@
    "position_suspecte": false,
    "hors_domaine": false,
    "vue_le": "2026-11-02"
+  },
+  {
+   "id": "2391",
+   "source": "pioupiou",
+   "lat": 44.4031,
+   "lon": 6.3715,
+   "name": "Plateau de La Chau - Blanche Ascendance",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
+  },
+  {
+   "id": "2392",
+   "source": "pioupiou",
+   "lat": 46.1423,
+   "lon": 7.2955,
+   "name": "Plan du Fou  Nendaz",
+   "position_suspecte": false,
+   "hors_domaine": false,
+   "vue_le": "2026-11-29"
   },
   {
    "id": "9170",
