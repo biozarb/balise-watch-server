@@ -2952,6 +2952,27 @@ ce lot. Le regel du 22/09 a aussi fait entrer 30 balises apparues
 depuis le 28/08 (ajout seul), dont 4 hors boîte sans sol dans
 l'artefact des isolées (`z_*` non posés, toléré par `ingest_colonnes`).
 
+## Cri de position : le .sql du 02/11 n'avait jamais été joué (29/11/2026)
+
+**Symptôme** : le mail « position des balises » du 29/11 recite
+STATIC0491, 175, 1378 alors qu'elles avaient été tranchées le 02/11.
+**Cause** : `position_l15_2026-11-02.sql` préparé, jamais exécuté. Le
+regel `edfa879` était bien poussé, mais `notee_depuis` et
+`position_suspecte` n'étaient pas en base. Pendant 27 j, les 3 balises
+regelées ont été notées avec l'historique de leur ANCIENNE position.
+Rien dans la chaîne ne lit l'état du .sql.
+**Geste** : avant de trier un nouveau cri, relire `station_zone` pour
+les balises du cri précédent (GET REST depuis le VPS, avec la clé de
+`~/.balise-watch-model-verif.env`). Un .sql non joué rend les suivants
+en partie caducs : 1715, 2058 et 70 étaient rentrées dans l'ordre, 175
+et 1378 avaient rebougé. Remplacé par `position_l15_2026-11-29.sql`.
+**Deux autres leçons du même tri** : (1) `--deplacer` refuse en silence
+une balise partie HORS domaine (pioupiou:308, Tarentaise → Vendée) :
+c'est le message « autorisée mais NON déplacée ». La sortie est une
+suspension, pas un regel. (2) Un référentiel windsmobi qui bouge en
+même temps qu'un Pioupiou, au même point, signale une double
+inscription (ffvl-3552 ↔ pioupiou:1552), pas deux déménagements.
+
 ## Voir aussi
 
 - `agrume-implementation-tah-15-08.md` (projet Claude « balise watch ») —
