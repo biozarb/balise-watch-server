@@ -2973,6 +2973,31 @@ suspension, pas un regel. (2) Un référentiel windsmobi qui bouge en
 même temps qu'un Pioupiou, au même point, signale une double
 inscription (ffvl-3552 ↔ pioupiou:1552), pas deux déménagements.
 
+## Oracle mensuel ROUGE trois mois de suite : une moyenne pile à 5,0 km/h (01/12/2026)
+
+**Symptôme** : `run oracle en ÉCHEC` le 01/10, le 01/11 et le 01/12
+(9 à 18 écarts nommés). Chaque fois, tous les écarts portent sur UNE
+balise-jour, pour tous ses modèles, avec le même `n` des deux côtés.
+**Cause** : à une heure donnée, la force observée moyenne vaut pile 5,0,
+le seuil de girouette (≥ 5 → erreur vectorielle, sinon |Δforce|). La
+chaîne faisait `s_speed += …` (somme séquentielle), l'oracle
+`ndarray.mean()` (somme par paires). Au dernier bit, l'un rend 5,0 et
+l'autre 4,999999999999999, et l'heure bascule (pioupiou:1243, 19/11,
+05:00Z : 24,7 contre 19,2 km/h). Selon l'ordre, ces 8 relevés donnent
+même trois résultats en séquentiel. Avec des relevés à une décimale,
+ça tombe environ une fois par mois.
+**Fix** : `math.fsum` dans `scoring.mean_wind` ET dans
+`oracle_scoring.erreurs_horaires`. La somme est arrondie exactement,
+donc indépendante de l'ordre ; seules les heures pile au seuil changent.
+Banc `test_parite_pile_au_seuil_de_girouette` : 40 320 permutations du
+cas réel (rougissait à 6 126 désaccords avant le fix).
+**Leçon** : une moyenne qui est ensuite COMPARÉE à un seuil ne peut pas
+se calculer de deux façons différentes. La parité « à 1e-9 près » ne le
+voit pas : 1 ulp d'écart suffit à changer de branche.
+**Reste** : `src/lib/verifScore.ts` (`meanWind`, PWA) somme encore en
+séquentiel. Le banc de parité TS compare à 9 décimales, donc il ne voit
+pas la différence.
+
 ## Voir aussi
 
 - `agrume-implementation-tah-15-08.md` (projet Claude « balise watch ») —

@@ -301,7 +301,15 @@ def erreurs_horaires(ligne: dict, obs: tuple, debut_ms: int,
         avec_vitesse = ~np.isnan(sw)
         if not avec_vitesse.any():
             continue
-        obs_speed = float(sw[avec_vitesse].mean())
+        # ⚠️ math.fsum, PAS ndarray.mean() : cette force est comparée à
+        # VENT_MIN_DIR_KMH, et numpy (sommation par paires) et une somme
+        # séquentielle ne tombent pas au même dernier bit quand la
+        # moyenne vaut pile 5,0 — trois oracles rouges (01/10, 01/11,
+        # 01/12) sur une seule heure basculée. fsum rend la somme
+        # exactement arrondie, comme `scoring.mean_wind` côté chaîne :
+        # même valeur quel que soit l'ordre, sans partager de code.
+        vit = sw[avec_vitesse]
+        obs_speed = math.fsum(vit.tolist()) / len(vit)
         dw = d_obs[g:d]
         avec_dir = avec_vitesse & ~np.isnan(dw) & (sw >= VENT_MIN_DIR_KMH)
         obs_dir = None

@@ -417,6 +417,55 @@ def test_parite_avec_la_chaine():
             f"mediane, {ecarts_rms} de RMS")
 
 
+def test_parite_pile_au_seuil_de_girouette():
+    """Une moyenne qui tombe PILE sur 5,0 bascule pareil des deux cotes."""
+    # Le cas reel du 01/12 : pioupiou:1243, 19/11, 05:00Z. Huit releves
+    # dont la somme vaut 40,0 — selon l'ORDRE, une somme sequentielle
+    # rend 4,999999999999999, 5,0 ou 5,000000000000001, et l'heure
+    # bascule entre erreur vectorielle et repli scalaire (24,7 contre
+    # 19,2 km/h). Trois oracles rouges (01/10, 01/11, 01/12) venaient de
+    # la. On rejoue TOUTES les permutations : la chaine doit rendre 5,0
+    # exactement, et l'oracle la meme erreur qu'elle.
+    import itertools
+    sys.path.insert(0, str(ICI.parent / "model-verif"))
+    import scoring as S                                     # noqa: PLC0415
+
+    releves = [(6.3, 35.0), (6.7, 41.0), (8.7, 49.0), (4.2, 48.0),
+               (6.3, 45.0), (4.4, 41.0), (2.1, 42.0), (1.3, 31.0)]
+    J = jour("2026-11-19")
+    t_jour = int(J.timestamp())
+    debut_ms = t_jour * 1000
+    t_h = t_jour + 5 * 3600
+    instants = [t_h - 1050 + i * 300 for i in range(len(releves))]
+    ligne = {"station_id": "1243", "source": "pioupiou", "model": "m",
+             "t0": t_h, "step_s": 3600, "speed": [24.2], "dir": [313.0],
+             "fetched_at": J.isoformat()}
+    forces, desaccords, vues = set(), 0, 0
+    for perm in set(itertools.permutations(releves)):
+        vues += 1
+        ech = [(t, v, d) for t, (v, d) in zip(instants, perm)]
+        ordonnes, obs_np = _obs_deux_formes(ech)
+        obs_chaine = [S.ObsSample(t=e[0] * 1000, speed=e[1], dir=e[2])
+                      for e in ordonnes]
+        sp, _di, _n = S.mean_wind(obs_chaine)
+        forces.add(sp)
+        pairs = S.pair_series([t_h * 1000], [24.2], [313.0], obs_chaine,
+                              S.demi_fenetre(3600))
+        errs = O.erreurs_horaires(ligne, obs_np, debut_ms,
+                                  O.demi_fenetre_ms(3600))
+        if (len(pairs) != 1 or len(errs) != 1
+                or abs(S.pair_error(pairs[0])[0] - errs[0]) > 1e-9):
+            desaccords += 1
+    verifie(forces == {5.0},
+            f"⭐ la force moyenne de la chaine vaut 5,0 EXACTEMENT quel que "
+            f"soit l'ordre des releves ({vues} permutations) — obtenu "
+            f"{sorted(forces)}")
+    verifie(desaccords == 0,
+            f"⭐ PARITE pile au seuil de girouette : {desaccords} "
+            f"desaccord(s) oracle/chaine sur {vues} permutations du cas "
+            f"pioupiou:1243 du 19/11")
+
+
 def test_parite_de_la_chaine_de_repli():
     """La chaine de repli de l'oracle est celle de `score.py`."""
     sys.path.insert(0, str(ICI.parent / "model-verif"))

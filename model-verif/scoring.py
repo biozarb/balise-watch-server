@@ -222,13 +222,19 @@ def mean_wind(samples: Sequence[ObsSample],
     """
     su = sv = 0.0
     n_dir = 0
-    s_speed = 0.0
-    n_speed = 0
+    # ⚠️ math.fsum, PAS `+=` : la force moyenne est comparée au seuil
+    # DIR_MIN_WIND_KMH (vectoriel ≥ 5, sinon repli scalaire). Avec des
+    # relevés à une décimale, une moyenne tombe pile sur 5,0 environ une
+    # fois par mois, et une somme séquentielle peut rendre
+    # 4,999999999999999 selon l'ordre des relevés (pioupiou:1243 le
+    # 19/11 à 05:00Z : 40,0 / 8). fsum arrondit la somme EXACTE : le
+    # basculement ne dépend plus de l'ordre. L'oracle
+    # (tools/oracle_scoring.py) fait la même chose de son côté.
+    speeds: list[float] = []
     for s in samples:
         if not _finite(s.speed):
             continue
-        s_speed += s.speed
-        n_speed += 1
+        speeds.append(s.speed)
         if not _finite(s.dir):
             continue
         # Sous le seuil, on garde la force et on jette la direction :
@@ -240,9 +246,10 @@ def mean_wind(samples: Sequence[ObsSample],
         su += u
         sv += v
         n_dir += 1
+    n_speed = len(speeds)
     if n_speed == 0:
         return None, None, 0
-    return (s_speed / n_speed,
+    return (math.fsum(speeds) / n_speed,
             from_uv(su / n_dir, sv / n_dir) if n_dir > 0 else None,
             n_speed)
 
