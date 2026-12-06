@@ -5813,6 +5813,131 @@ app.get('/wind-grid', async (req, res) => {
   res.json({ model, kind, level, tileLat, tileLon, fetchedAt: entry.fetchedAt, times: entry.times, points: entry.points });
 });
 
+// ══════════════════════════════════════════════════════════════════
+//  PUSH « PRATIQUE SUIVIE » — décos favoris, la veille au soir
+//  (06/12/2026 soir, décision Yann : « ligne dans Favoris ET push »).
+//
+//  Exception ÉCRITE à la règle du 31/07 « aucun push sur une veille
+//  modèle » : ce n'est pas une alerte de DANGER mais une invitation à
+//  regarder, demandée par le pilote déco par déco (colonne
+//  `user_deco_favorites.practice_alert`, SQL étape 90). Le texte nomme
+//  le créneau du MODÈLE et la pratique, jamais « ça vole » ni « bon ».
+//
+//  · Un push GROUPÉ par compte et par jour au plus, vers 19 h (Paris),
+//    après le run AROME de 12 UTC. Dédoublonnage DURABLE via
+//    `practice_alert_last_sent` (survit à un redémarrage Render).
+//  · Le calcul tourne dans un PROCESSUS ENFANT en TZ=Europe/Paris
+//    (practice-alert/job.cjs) avec le MÊME moteur que le client
+//    (practice-engine.gen.cjs, compilé depuis PWA/web/src/lib).
+//  · ⚠️ La pluie prévue n'est PAS lue par le moteur (pas de grille
+//    pluie AROME sur R2) : le texte du push renvoie vers la fiche.
+// ══════════════════════════════════════════════════════════════════
+const PRACTICE_ALERT_CHECK_MS = 10 * 60 * 1000;
+const PRACTICE_ALERT_HOUR_FROM = 19;   // heure de Paris
+const PRACTICE_ALERT_HOUR_TO = 22;     // fenêtre d'envoi [19 h, 22 h[
+let practiceAlertDoneDay = null;       // jour de Paris déjà traité (mémoire)
+let practiceAlertRunning = false;
+
+const PRACTICE_LABELS = {
+  fr: { title: '🪂 À regarder demain', plouf: 'plouf', local: 'vol local', distance: 'distance', strong: 'air très actif', tail: 'Créneau du modèle AROME — ouvre la fiche avant de partir.' },
+  en: { title: '🪂 Worth a look tomorrow', plouf: 'top-to-bottom', local: 'local soaring', distance: 'cross-country', strong: 'very active air', tail: 'AROME model slot — open the site sheet before you go.' },
+  de: { title: '🪂 Morgen anschauen', plouf: 'Abgleiter', local: 'Lokalflug', distance: 'Strecke', strong: 'sehr aktive Luft', tail: 'Zeitfenster des Modells AROME — vor dem Losfahren die Seite öffnen.' },
+  it: { title: '🪂 Da guardare domani', plouf: 'planata', local: 'volo locale', distance: 'distanza', strong: 'aria molto attiva', tail: 'Fascia del modello AROME — apri la scheda prima di partire.' },
+  es: { title: '🪂 Para mirar mañana', plouf: 'planeo', local: 'vuelo local', distance: 'distancia', strong: 'aire muy activo', tail: 'Franja del modelo AROME — abre la ficha antes de salir.' },
+};
+
+function parisNow() {
+  const parts = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const g = t => parts.find(p => p.type === t).value;
+  return { day: `${g('year')}-${g('month')}-${g('day')}`, hour: Number(g('hour')) };
+}
+
+function runPracticeJob(input) {
+  return new Promise(resolve => {
+    const { fork } = require('child_process');
+    const child = fork(require('path').join(__dirname, 'practice-alert', 'job.cjs'), [], {
+      env: { ...process.env, TZ: 'Europe/Paris' },
+    });
+    const timer = setTimeout(() => { child.kill(); resolve({ ok: false, error: 'timeout' }); }, 8 * 60 * 1000);
+    child.on('message', m => { clearTimeout(timer); resolve(m); });
+    child.on('error', e => { clearTimeout(timer); resolve({ ok: false, error: e.message }); });
+    child.on('exit', code => { clearTimeout(timer); if (code) resolve({ ok: false, error: `exit ${code}` }); });
+    child.send(input);
+  });
+}
+
+async function practiceAlertCycle() {
+  const now = parisNow();
+  if (now.hour < PRACTICE_ALERT_HOUR_FROM || now.hour >= PRACTICE_ALERT_HOUR_TO) return;
+  if (practiceAlertDoneDay === now.day || practiceAlertRunning) return;
+  practiceAlertRunning = true;
+  try {
+    const favs = await sbGetAll('user_deco_favorites',
+      'select=id,user_id,site_key,label,lat,lon,practice_alert,practice_alert_last_sent&practice_alert=not.is.null&order=id.asc');
+    // Table pas encore migrée (SQL étape 90 non joué) → objet d'erreur : on se tait.
+    if (!Array.isArray(favs)) { practiceAlertDoneDay = now.day; return; }
+    // Un seul push par compte et par jour : un favori déjà servi aujourd'hui exclut son compte.
+    const servedUsers = new Set(favs.filter(f => f.practice_alert_last_sent === now.day).map(f => f.user_id));
+    const todo = favs.filter(f => !servedUsers.has(f.user_id))
+      .map(f => ({ id: f.id, user_id: f.user_id, site_key: f.site_key, label: f.label, lat: f.lat, lon: f.lon, practice: f.practice_alert }));
+    if (!todo.length) { practiceAlertDoneDay = now.day; return; }
+
+    // Seuils du pilote sur les balises de chaque site (geste « Surveiller ce site »).
+    const users = [...new Set(todo.map(f => f.user_id))];
+    const watched = await sbGetAll('user_watched',
+      `select=user_id,origin_site,seuil_moy,seuil_rafale&origin_site=not.is.null&user_id=in.(${users.join(',')})&order=id.asc`);
+    const limits = {};
+    for (const w of Array.isArray(watched) ? watched : []) {
+      const k = `${w.user_id}§${w.origin_site}`;
+      const cur = limits[k] || { maxKmh: null, maxGustKmh: null };
+      const m = Number(w.seuil_moy), r = Number(w.seuil_rafale);
+      if (Number.isFinite(m) && m > 0) cur.maxKmh = cur.maxKmh == null ? m : Math.min(cur.maxKmh, m);
+      if (Number.isFinite(r) && r > 0) cur.maxGustKmh = cur.maxGustKmh == null ? r : Math.min(cur.maxGustKmh, r);
+      limits[k] = cur;
+    }
+
+    const res = await runPracticeJob({ favs: todo, limits, baseUrl: WIND_GRID_BASE_URL, decosUrl: DECOS_URL });
+    if (!res || !res.ok) { console.warn(`⚠️ Pratique suivie : calcul en échec (${res && res.error})`); return; } // retentera au prochain cycle
+    console.log(`🪂 Pratique suivie ${res.dayKey} : ${res.hits.length} créneau(x) / ${res.stats.favs} favori(s), ${res.stats.tiles} tuile(s), sans déco ${res.stats.noDeco}, sans grille ${res.stats.noGrid}`);
+
+    const byUser = new Map();
+    for (const h of res.hits) { if (!byUser.has(h.user_id)) byUser.set(h.user_id, []); byUser.get(h.user_id).push(h); }
+    if (byUser.size) {
+      const devices = await sbGetAll('user_devices', 'select=*&order=id.asc');
+      const languageRows = await sbGetAll('user_language', 'select=user_id,lang&order=user_id.asc');
+      const langByUser = new Map((Array.isArray(languageRows) ? languageRows : []).map(l => [l.user_id, l.lang]));
+      for (const [userId, hits] of byUser) {
+        const L = PRACTICE_LABELS[langByUser.get(userId)] || PRACTICE_LABELS.en;
+        const lines = hits.map(h => `${h.label} : ${L[h.practice]} ${h.fromHour} h–${h.toHour} h${h.strongAir ? ` (⚠️ ${L.strong})` : ''}`);
+        const first = todo.find(f => f.id === hits[0].id);
+        const url = first ? `/?site=${Number(first.lat).toFixed(4)},${Number(first.lon).toFixed(4)}` : '/';
+        const payload = JSON.stringify({
+          title: L.title, body: `${lines.join('\n')}\n${L.tail}`,
+          icon: '/apple-touch-icon.png', badge: '/apple-touch-icon.png', tag: `practice-${res.dayKey}`, data: { url },
+        });
+        for (const dv of (Array.isArray(devices) ? devices : []).filter(d => d.user_id === userId)) {
+          try {
+            await webpush.sendNotification({ endpoint: dv.endpoint, keys: { p256dh: dv.p256dh, auth: dv.auth } }, payload);
+          } catch (err) {
+            if (err.statusCode === 410 || err.statusCode === 404) await sbDelete('user_devices', `endpoint=eq.${encodeURIComponent(dv.endpoint)}`);
+            else console.warn(`⚠️ Push pratique ${err.statusCode}`);
+          }
+        }
+        // Marque TOUS les favoris suivis du compte : un seul push par jour.
+        await sbPatch('user_deco_favorites', `user_id=eq.${userId}&practice_alert=not.is.null`, { practice_alert_last_sent: now.day });
+        console.log(`📲 Pratique suivie → ${userId.slice(0, 8)} : ${lines.join(' · ')}`);
+      }
+    }
+    practiceAlertDoneDay = now.day;
+  } catch (e) {
+    console.warn(`⚠️ Pratique suivie : ${e.message}`);
+  } finally {
+    practiceAlertRunning = false;
+  }
+}
+
 // ── Prévision d'un site pour le WIDGET CLUB (fiche déco v3, étape 3, 06/12/2026) ──
 // GET /site-forecast?lat=&lon=
 // Le widget (balise-watch.app/widget.html) est affiché sur des sites de
@@ -9646,4 +9771,10 @@ app.listen(PORT, async () => {
     gustFrontCycle();
     setInterval(gustFrontCycle, GUST_FRONT_CYCLE_MS);
   }, 60 * 1000);
+  // Pratique suivie (06/12/2026 soir) : vérifie toutes les 10 min si on
+  // est dans la fenêtre d'envoi du soir et si le jour n'est pas traité.
+  setTimeout(() => {
+    void practiceAlertCycle();
+    setInterval(() => void practiceAlertCycle(), PRACTICE_ALERT_CHECK_MS);
+  }, 2 * 60 * 1000);
 });
