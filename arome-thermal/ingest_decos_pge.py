@@ -295,12 +295,20 @@ def main() -> None:
             json.dump(details, f, separators=(",", ":"), ensure_ascii=False)
         write_keymap_sql(keymap, OUT_KEYMAP_SQL)
         print(f"{len(keymap)} clés de site changent → {OUT_KEYMAP_SQL} (à jouer par Yann)", file=sys.stderr)
+        # Fiche déco v3 (06/12/2026) : textes FFVL complets de l'onglet
+        # « Le site », en 32 paquets — APRÈS l'écriture de decos.json
+        # plus bas, d'où l'appel différé (cf. fiche_ffvl.py).
+
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as f:
         json.dump(points, f, separators=(",", ":"), ensure_ascii=False)
     size_kb = os.path.getsize(OUT) / 1024
     print(f"\n{len(points)} décos écrits dans {OUT} ({size_kb:.0f} Ko)", file=sys.stderr)
+
+    if "--sans-ffvl" not in sys.argv:
+        import fiche_ffvl
+        fiche_ffvl.main()
 
     with open(OUT_LANDINGS, "w") as f:
         json.dump(landings, f, separators=(",", ":"), ensure_ascii=False)
