@@ -5813,6 +5813,97 @@ app.get('/wind-grid', async (req, res) => {
   res.json({ model, kind, level, tileLat, tileLon, fetchedAt: entry.fetchedAt, times: entry.times, points: entry.points });
 });
 
+// ── Prévision d'un site pour le WIDGET CLUB (fiche déco v3, étape 3, 06/12/2026) ──
+// GET /site-forecast?lat=&lon=
+// Le widget (balise-watch.app/widget.html) est affiché sur des sites de
+// clubs, sans compte. Il a besoin du vent sol AROME au déco et autour
+// (mini-carte), du thermique, et du vent aux niveaux de pression (vent en
+// altitude + coupe). Les tuiles R2 sont trop lourdes pour un visiteur de
+// site de club : la tuile SOL 2° fait ~11 Mo de JSON (0,01°, 40 000
+// points × 42 échéances, servie sans compression par r2.dev). Le serveur
+// la lit, en garde un PETIT carré autour du déco, et renvoie des objets à
+// la forme `WindGrid` / `ThermalGrid` (mêmes champs) : le client réutilise
+// tel quel prepareWindField / siteDayRows / crestWindAt.
+// Réponse ~100-250 Ko, compressée (middleware), cache 15 min par site.
+const SITE_FC_TTL_MS = 15 * 60 * 1000;
+const SITE_FC_CACHE_MAX = 60;
+const SITE_FC_LEVELS = [1000, 950, 925, 900, 850, 800, 700];
+const siteFcCache = new Map(); // key -> { at, body }
+const siteFcInflight = new Map();
+
+function siteFcSubset(grid, lat, lon, dLat, dLon) {
+  if (!grid || !Array.isArray(grid.points)) return null;
+  const points = grid.points.filter(p =>
+    Math.abs(p.lat - lat) <= dLat && Math.abs(p.lon - lon) <= dLon);
+  return { ...grid, points };
+}
+
+async function siteFcFetchJson(path) {
+  try {
+    const r = await fetch(`${WIND_GRID_BASE_URL}/${path}`);
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
+async function buildSiteForecast(lat, lon) {
+  const tileLat = Math.floor(lat / WIND_GRID_TILE_DEG) * WIND_GRID_TILE_DEG;
+  const tileLon = Math.floor(lon / WIND_GRID_TILE_DEG) * WIND_GRID_TILE_DEG;
+  const tile = `${tileLat}_${tileLon}`;
+  // Sol : carré de ±0,10° lat × ±0,14° lon (~22 × 22 km) pour la mini-carte.
+  // ⚠️ Un déco à moins de 0,1° d'un bord de tuile n'a qu'une partie du
+  // carré : la carte montre alors moins de flèches, jamais de fausses.
+  const [sol, thermal, ...alts] = await Promise.all([
+    siteFcFetchJson(`arome/sol/${tile}.json`),
+    siteFcFetchJson(`arome/thermal/${tile}.json`),
+    ...SITE_FC_LEVELS.map(lv => siteFcFetchJson(`arome/alt/${lv}/${tile}.json`)),
+  ]);
+  const alt = {};
+  SITE_FC_LEVELS.forEach((lv, i) => {
+    const g = siteFcSubset(alts[i], lat, lon, 0.12, 0.12);
+    if (g && g.points.length) alt[lv] = g;
+  });
+  return {
+    lat, lon, tileLat, tileLon, generatedAt: new Date().toISOString(),
+    sol: siteFcSubset(sol, lat, lon, 0.10, 0.14),
+    thermal: siteFcSubset(thermal, lat, lon, 0.12, 0.12),
+    alt,
+  };
+}
+
+app.get('/site-forecast', async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lon = Number(req.query.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)
+    || lat < WIND_GRID_EXTENT.latMin || lat >= WIND_GRID_EXTENT.latMax
+    || lon < WIND_GRID_EXTENT.lonMin || lon >= WIND_GRID_EXTENT.lonMax) {
+    return res.status(400).json({ error: 'point hors zone couverte' });
+  }
+  // Clé arrondie à 0,01° (~1 km) : deux widgets du même déco partagent le cache.
+  const key = `${lat.toFixed(2)}|${lon.toFixed(2)}`;
+  const hit = siteFcCache.get(key);
+  if (hit && Date.now() - hit.at < SITE_FC_TTL_MS) {
+    res.set('Cache-Control', 'public, max-age=300');
+    return res.json(hit.body);
+  }
+  try {
+    let p = siteFcInflight.get(key);
+    if (!p) {
+      p = buildSiteForecast(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4);
+      siteFcInflight.set(key, p);
+    }
+    const body = await p;
+    siteFcInflight.delete(key);
+    siteFcCache.set(key, { at: Date.now(), body });
+    if (siteFcCache.size > SITE_FC_CACHE_MAX) siteFcCache.delete(siteFcCache.keys().next().value);
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json(body);
+  } catch (e) {
+    siteFcInflight.delete(key);
+    res.status(502).json({ error: 'prévision indisponible' });
+  }
+});
+
 // ── Sommets NOMMÉS autour d'un site (lot B, 05/08/2026) ──────────────
 // Carte d'identité d'un site, CONCEPTION_CARTE_IDENTITE_SITE_05-08.md §3.
 // La fiche d'un déco affiche le point le plus haut avoisinant et le vent
