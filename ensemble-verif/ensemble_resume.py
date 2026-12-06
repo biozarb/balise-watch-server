@@ -254,6 +254,9 @@ def lire_objet(octets: bytes) -> tuple[dict, dict[str, np.ndarray]]:
 class SortieLocale:
     def __init__(self, racine: pathlib.Path): self.racine = pathlib.Path(racine)
     def existe(self, cle: str) -> bool: return (self.racine / cle).is_file()
+    def lire(self, cle: str):
+        p = self.racine / cle
+        return p.read_bytes() if p.is_file() else None
     def ecrire(self, cle: str, octets: bytes) -> None:
         p = self.racine / cle
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -283,6 +286,13 @@ class SortieR2:
             self.s3.head_object(Bucket=self.seau, Key=cle); return True
         except ClientError as e:
             if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"): return False
+            raise
+    def lire(self, cle: str):
+        from botocore.exceptions import ClientError
+        try:
+            return self.s3.get_object(Bucket=self.seau, Key=cle)["Body"].read()
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"): return None
             raise
     def ecrire(self, cle: str, octets: bytes) -> None:
         self.s3.put_object(Bucket=self.seau, Key=cle, Body=octets, ContentType="application/octet-stream")
