@@ -1,0 +1,72 @@
+name: Ensemble IA (AIFS ENS) — résumés archivés pour la vérification du Profil du jour
+
+# ══════════════════════════════════════════════════════════════════════
+#  Conception : projet Claude, `claude/conception-profil-du-jour-06-12.md`.
+#
+#  L'Action FAIT LE TRAVAIL (lecture de l'ensemble chez dynamical.org,
+#  résumés par cellule, écriture sur R2). Rien ne tourne sur le VPS : ce
+#  n'est pas un travail de VPS (2 vCores partagés avec collect et score),
+#  et il n'y a rien à guetter — l'historique est rejouable.
+#
+#  ── LE CRON N'EST QU'UN RATTRAPAGE, ET C'EST VOULU ───────────────────
+#  Un cron GitHub saute des créneaux. Ici ce n'est pas grave : chaque
+#  passage relit les DEUX derniers jours et n'écrit que les objets
+#  absents. Un créneau sauté est donc comblé au passage suivant, et un
+#  run déjà archivé n'est jamais réécrit (clé = schéma + run).
+#
+#  Deux runs par jour (00 z et 12 z), pas quatre : ~2 Mo par run, donc
+#  ~4 Mo/jour, ~1,5 Go/an. Passer à quatre runs doublerait ce chiffre ;
+#  c'est un choix de Yann, pas une optimisation.
+#
+#  ⚠️ R2 est déjà au-dessus du palier gratuit de 10 Go (garde-fou rouge,
+#  cf. CLAUDE.md). Ce workflow ajoute ~1,5 Go/an dans le seau
+#  `model-verif`.
+# ══════════════════════════════════════════════════════════════════════
+
+on:
+  workflow_dispatch:
+    inputs:
+      depuis:
+        description: "Rattrapage depuis cette date UTC (AAAA-MM-JJ). Vide = les deux derniers jours."
+        required: false
+        type: string
+      heures:
+        description: "Heures UTC de run retenues (défaut 0,12)"
+        required: false
+        default: "0,12"
+        type: string
+  schedule:
+    - cron: "37 11,23 * * *"   # UTC — après la publication des runs 00 z et 12 z
+
+concurrency:
+  group: ensemble-resume
+  cancel-in-progress: false
+
+jobs:
+  resumes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Installer les dépendances
+        run: pip install --quiet dynamical-catalog xarray numpy boto3
+
+      - name: Banc hors ligne
+        run: python3 ensemble-verif/test_ensemble_resume.py
+
+      - name: Archiver les résumés
+        env:
+          PYTHONUNBUFFERED: "1"
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: model-verif
+        run: |
+          DEPUIS="${{ inputs.depuis }}"
+          if [ -z "$DEPUIS" ]; then DEPUIS="$(date -u -d '2 days ago' +%F)"; fi
+          python3 ensemble-verif/ensemble_resume.py --r2 \
+            --depuis "$DEPUIS" --heures "${{ inputs.heures || '0,12' }}"
