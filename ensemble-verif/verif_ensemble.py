@@ -348,6 +348,8 @@ def main(argv=None) -> int:
     ap.add_argument("--depuis", required=True); ap.add_argument("--jusqu-a", dest="jusqu_a")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--r2", action="store_true"); g.add_argument("--local")
+    ap.add_argument("--cellules"); ap.add_argument("--prefixe")
+    ap.add_argument("--ecrire-cellules", metavar="FICHIER", help="écrit les cellules des aérodromes METAR de l emprise (pour l archive allégée) puis sort")
     ap.add_argument("--heures", default="0,12"); ap.add_argument("--json", help="écrit les mesures en JSON")
     a = ap.parse_args(argv)
 
@@ -355,7 +357,13 @@ def main(argv=None) -> int:
     d0 = datetime.strptime(a.depuis, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     d1 = (datetime.strptime(a.jusqu_a, "%Y-%m-%d") if a.jusqu_a else datetime.now(timezone.utc).replace(tzinfo=None)).replace(tzinfo=timezone.utc) + timedelta(days=1)
     heures = tuple(int(h) for h in a.heures.split(","))
-    cellules = set(E.charger_cellules())
+    if a.ecrire_cellules:
+        tout = {E.cellule_de(float(c[1]), float(c[0])) for net in RESEAUX for c in
+                [((f.get("geometry") or {}).get("coordinates") or [None, None])[:2] for f in json.loads(_get(GEOJSON.format(net=net))).get("features") or []]
+                if c[0] is not None and E.dans_emprise(float(c[1]), float(c[0]))}
+        pathlib.Path(a.ecrire_cellules).write_text(json.dumps({"emprise": E.EMPRISE, "pas_deg": E.PAS_DEG, "cellules": [[la, lo] for la, lo in sorted(tout)]}) + "\n", encoding="utf-8")
+        print(f"{len(tout)} cellules METAR écrites dans {a.ecrire_cellules}"); return 0
+    cellules = set(E.charger_cellules(a.cellules))
     stations = stations_metar(cellules)
     spc: dict = {}
     for s in stations: spc.setdefault(s["cell"], []).append(s["id"])
@@ -368,7 +376,7 @@ def main(argv=None) -> int:
     rows, nrun, cache = [], 0, CACHE / "archive"
     cache.mkdir(parents=True, exist_ok=True)
     for init in E.inits_attendus(d0, d1 - timedelta(days=1), heures):
-        cle = E.cle_objet(init); loc = cache / cle.replace("/", "_")
+        cle = E.cle_objet(init, a.prefixe); loc = cache / cle.replace("/", "_")
         if loc.exists(): octets = loc.read_bytes()
         else:
             octets = src.lire(cle)

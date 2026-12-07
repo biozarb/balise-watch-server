@@ -136,19 +136,19 @@ def regenerer_cellules(decos_json: pathlib.Path) -> int:
     return len(cellules)
 
 
-def charger_cellules() -> list[tuple[float, float]]:
-    d = json.loads(FICHIER_CELLULES.read_text(encoding="utf-8"))
+def charger_cellules(fichier=None) -> list[tuple[float, float]]:
+    d = json.loads(pathlib.Path(fichier or FICHIER_CELLULES).read_text(encoding="utf-8"))
     return [(float(a), float(b)) for a, b in d["cellules"]]
 
 # ──────────────────────────────────────────────────────────────────────
 #  Les clés
 # ──────────────────────────────────────────────────────────────────────
 
-def cle_objet(init: datetime) -> str:
+def cle_objet(init: datetime, prefixe: str | None = None) -> str:
     """`ensemble/aifs-ens/v1/20261206/00z.npz` — la clé porte le run et le
     schéma. ⚠️ L'instant est TOUJOURS en UTC."""
     init = init.astimezone(timezone.utc)
-    return f"{PREFIXE}/{init:%Y%m%d}/{init:%H}z.npz"
+    return f"{prefixe or PREFIXE}/{init:%Y%m%d}/{init:%H}z.npz"
 
 
 def inits_attendus(depuis: datetime, jusqu_a: datetime, heures=(0, 6, 12, 18)) -> list[datetime]:
@@ -354,6 +354,8 @@ def main(argv=None) -> int:
     ap.add_argument("--heures", default="0,6,12,18", help="heures UTC de run retenues pour --depuis (défaut 0,6,12,18)")
     ap.add_argument("--sortie", help="dossier local (sinon --r2)")
     ap.add_argument("--r2", action="store_true", help="écrire sur R2 (variables R2_*)")
+    ap.add_argument("--cellules", metavar="FICHIER", help="autre liste de cellules (archive allégée, ex. aérodromes du banc) ; à combiner avec --prefixe")
+    ap.add_argument("--prefixe", help="préfixe de clé (défaut "+PREFIXE+") ; un jeu allégé NE DOIT PAS partager le préfixe du jeu complet")
     ap.add_argument("--refaire", action="store_true", help="réécrire un objet déjà présent")
     ap.add_argument("--sans-ecriture", action="store_true", help="lit et résume, n'écrit rien")
     a = ap.parse_args(argv)
@@ -367,7 +369,9 @@ def main(argv=None) -> int:
     if a.derniers is None and not a.depuis:
         ap.error("donner --derniers N ou --depuis AAAA-MM-JJ")
 
-    cellules = charger_cellules()
+    if bool(a.cellules) != bool(a.prefixe):
+        ap.error("--cellules et --prefixe vont ensemble (sinon un jeu allégé écraserait ou masquerait le jeu complet)")
+    cellules = charger_cellules(a.cellules)
     sortie = None if a.sans_ecriture else (SortieR2() if a.r2 else SortieLocale(pathlib.Path(a.sortie)))
     t0 = time.time()
     ds = ouvrir()
@@ -383,7 +387,7 @@ def main(argv=None) -> int:
 
     ecrits = deja = echecs = 0
     for init in cibles:
-        cle = cle_objet(init)
+        cle = cle_objet(init, a.prefixe)
         if sortie and not a.refaire and sortie.existe(cle):
             deja += 1; continue
         t1 = time.time()
