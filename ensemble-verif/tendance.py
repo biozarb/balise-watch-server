@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+# ══════════════════════════════════════════════════════════════════════
+#  ensemble-verif/tendance.py — LA TENDANCE JOUR PAR JOUR (P4 du Profil
+#                                du jour, 07/12/2026)
+#
+#  Demande de Yann (07/12) : « tous les jours jusqu'à J+15 », pas seulement
+#  J+3 → J+15. Usage : décider s'il part en vacances sur un site. Météo
+#  GLOBALE (température, vent général, pluie), PAS de thermiques : l'axe
+#  Énergie n'est pas prévisible à cette échéance.
+#
+#  CE QUE FAIT CE SCRIPT. Il lit UN objet de résumés AIFS ENS du jeu
+#  complet `ensemble/aifs-ens/v1` (781 cellules, écrit par
+#  `ensemble_resume.py`) et en tire, par cellule et par JOUR CIVIL DE
+#  PARIS, une poignée de chiffres. Il écrit un JSON PUBLIC unique
+#  (`ensemble/tendance/latest.json`, seau public des grilles) que le
+#  serveur lit au démarrage puis toutes les 3 h : au clic du pilote, plus
+#  rien n'est lu ni calculé, la réponse sort de la mémoire.
+#
+#  ⛔ CE QUI EST PERMIS, ET RIEN D'AUTRE (vérifié, cf. verif_ensemble.py) :
+#   · désaccord entre membres sur T 2 m et vent 10 m, en niveau RELATIF
+#     (0 accord / 1 intermédiaire / 2 désaccord) avec les coupures de
+#     `data/seuils-desaccord.json`. Jamais « confiance », jamais un %.
+#   · pluie : un FAIT, pas une probabilité calibrée — « jusqu'à X membres
+#     sur N avec ≥ 1 mm sur une même tranche de 6 h » (MAXIMUM des
+#     fractions par tranche : un MINORANT du nombre de membres pluvieux
+#     sur la journée).
+#   · ⛔ AUCUNE probabilité de ciel couvert (pire que la climatologie
+#     jusqu'à J5) : ni lue, ni écrite, ni déduite. Le ciel clair n'est pas
+#     publié non plus (gain faible, réserve des METAR automatiques).
+#   · NaN reste NaN → `null` dans le JSON. Jamais 0.
+#
+#  LE JOUR. Un pas d'échéance (00/06/12/18 UTC) appartient au jour civil de
+#  Paris de son instant de validité (01/07/13/19 h l'hiver, 02/08/14/20 h
+#  l'été). La pluie, elle, est le cumul des 6 h QUI PRÉCÈDENT l'échéance :
+#  sa tranche est rangée au jour de son MILIEU (échéance − 3 h). La pluie
+#  de 18 → 00 UTC (19 h → 1 h, Paris, l'hiver) compte donc pour la veille.
+#
+#  LE DÉSACCORD DU JOUR. Les coupures sont des terciles de la dispersion
+#  D'UN PAS. Pour un jour : moyenne des écarts-types de ses pas comparée à
+#  la moyenne des coupures de CES MÊMES pas (chaque pas prend celles de sa
+#  tranche d'échéance ; un jour à cheval sur deux tranches mélange donc les
+#  deux). Un pas sans tranche (échéance < 6 h : rien de vérifié) ne compte
+#  pas ; un jour sans aucun pas classé → `null`.
+#
+#      python3 tendance.py --objet 00z.npz --sortie /tmp/tendance.json
+#      python3 tendance.py --r2 --publier          # (Action GitHub)
+# ══════════════════════════════════════════════════════════════════════
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import sys
+import warnings
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+ICI = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(ICI))
+import ensemble_resume as E  # noqa: E402
+
+FICHIER_SEUILS = ICI / "data" / "seuils-desaccord.json"
+FUSEAU = ZoneInfo("Europe/Paris")
+#: Clé PUBLIQUE (seau des grilles, lu par le serveur via r2.dev).
+CLE_PUBLIQUE = "ensemble/tendance/latest.json"
+SCHEMA_TENDANCE = 1
+SOURCE = "AIFS ENS, ECMWF"
+#: Ordre des valeurs d'un jour dans le JSON (une liste par jour, compacte).
+CHAMPS = ("t_moy", "t_p10", "t_p90", "v_moy", "v_p90", "desaccord_t", "desaccord_v",
+          "pluie_membres_max", "n_pas", "n_pas_pluie")
+MS_KMH = 3.6
+
+# ──────────────────────────────────────────────────────────────────────
+#  Fonctions PURES (bancées hors ligne par test_tendance.py)
+# ──────────────────────────────────────────────────────────────────────
+
+def charger_seuils(fichier=None) -> dict:
+    return json.loads(pathlib.Path(fichier or FICHIER_SEUILS).read_text(encoding="utf-8"))["variables"]
+
+
+def coupures_du_pas(seuils_var: dict, lead_h: int):
+    """(bas, haut) de la tranche qui contient `lead_h`, ou None (tranche non
+    retenue, ou échéance hors tranches comme 0 h)."""
+    for t in seuils_var.values():
+        if t and t["de_h"] <= lead_h < t["a_h"]:
+            return t["bas"], t["haut"]
+    return None
+
+
+def niveau(sd_moy: float, bas: float, haut: float):
+    """0 accord (sous `bas`), 2 désaccord (au-dessus de `haut`), 1 entre."""
+    if not np.isfinite(sd_moy): return None
+    if sd_moy < bas: return 0
+    if sd_moy > haut: return 2
+    return 1
+
+
+def jour_local(instant_utc: datetime) -> str:
+    return instant_utc.astimezone(FUSEAU).strftime("%Y-%m-%d")
+
+
+def _nanmean(a):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        return float(np.nanmean(a)) if np.isfinite(a).any() else float("nan")
+
+
+def _nanmax(a):
+    return float(np.nanmax(a)) if np.isfinite(a).any() else float("nan")
+
+
+def _r(x: float, d: int = 1):
+    """Arrondi pour le JSON ; NaN → None (null), JAMAIS 0."""
+    return None if x is None or not np.isfinite(x) else round(float(x), d)
+
+
+def desaccord_jour(sd: np.ndarray, leads: list[int], seuils_var: dict):
+    """`sd` : écart-type par pas du jour. Rend 0/1/2 ou None."""
+    sds, bas, haut = [], [], []
+    for s, l in zip(sd, leads):
+        c = coupures_du_pas(seuils_var, l)
+        if c is None or not np.isfinite(s): continue
+        sds.append(float(s)); bas.append(c[0]); haut.append(c[1])
+    if not sds: return None
+    return niveau(float(np.mean(sds)), float(np.mean(bas)), float(np.mean(haut)))
+
+
+def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
+    """Le calcul entier. Rend {"jours": [dates], "cellules": {clé: [[…CHAMPS]…]}}
+    où clé = « lat,lon » du centre de cellule à 2 décimales. Un jour absent
+    d'une cellule n'existe pas : toutes les cellules ont la même liste de
+    jours (celle du run), avec des `null` là où rien n'est prévu."""
+    init = datetime.strptime(entete["init"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    leads = [int(x) for x in entete["leads_h"]]
+    N = int(entete["membres"])
+    valid = [init + timedelta(hours=l) for l in leads]
+    jour_pas = [jour_local(v) for v in valid]
+    # Pluie : cumul des 6 h AVANT l'échéance → rangé au jour du milieu.
+    jour_pluie = [jour_local(v - timedelta(hours=3)) for v in valid]
+    jours = sorted(set(jour_pas))
+    f = lambda k: tab[k].astype(np.float32)                                # (pas, cellule)
+    T, Tsd, T10, T90 = f("t2m_moy"), f("t2m_sd"), f("t2m_p10"), f("t2m_p90")
+    V, Vsd, V90 = f("vent10_moy"), f("vent10_sd"), f("vent10_p90")
+    PP = f("p_pluie_1mm")
+    out = {}
+    for ic, (la, lo) in enumerate(entete["cellules"]):
+        lignes = []
+        for j in jours:
+            ip = [i for i, d in enumerate(jour_pas) if d == j]
+            ipl = [i for i, d in enumerate(jour_pluie) if d == j and leads[i] > 0]   # 0 h : pas de cumul
+            lj = [leads[i] for i in ip]
+            pluie = PP[ipl, ic] if ipl else np.array([np.nan])
+            pmax = _nanmax(pluie)
+            n_pas = int(np.isfinite(T[ip, ic]).sum())
+            n_pas_pluie = int(np.isfinite(pluie).sum()) if ipl else 0
+            lignes.append([
+                _r(_nanmean(T[ip, ic])), _r(_nanmean(T10[ip, ic])), _r(_nanmean(T90[ip, ic])),
+                _r(_nanmean(V[ip, ic]) * MS_KMH, 0), _r(_nanmax(V90[ip, ic]) * MS_KMH, 0),
+                desaccord_jour(Tsd[ip, ic], lj, seuils["t2m"]),
+                desaccord_jour(Vsd[ip, ic], lj, seuils["vent10"]),
+                None if not np.isfinite(pmax) else int(round(pmax * N)),
+                n_pas, n_pas_pluie,
+            ])
+        out[f"{la:.2f},{lo:.2f}"] = lignes
+    return {"jours": jours, "cellules": out}
+
+
+def document(entete: dict, tab: dict, seuils: dict, maintenant: datetime | None = None) -> dict:
+    t = tendance_cellules(entete, tab, seuils)
+    return {
+        "schema": SCHEMA_TENDANCE,
+        "source": SOURCE, "membres": int(entete["membres"]),
+        "attribution": entete["attribution"],
+        "init": entete["init"],
+        "fuseau": "Europe/Paris",
+        "pas_deg": E.PAS_DEG, "emprise": E.EMPRISE,
+        "champs": list(CHAMPS),
+        "unites": {"t": "°C", "v": "km/h", "desaccord": "0 accord, 1 intermédiaire, 2 désaccord (terciles de la dispersion, relatif)"},
+        "pluie_def": "maximum, sur les tranches de 6 h du jour, du nombre de membres avec ≥ 1 mm ; minorant du nombre de membres pluvieux sur la journée",
+        "genere_le": (maintenant or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        **t,
+    }
+
+# ──────────────────────────────────────────────────────────────────────
+#  Programme
+# ──────────────────────────────────────────────────────────────────────
+
+def dernier_run_v1(sortie, maintenant: datetime, jours: int = 3):
+    """Le run le plus récent présent dans le jeu complet v1 (00 z / 12 z),
+    en remontant au plus `jours` jours. Rend (init, octets) ou (None, None)."""
+    t = maintenant.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    t = t.replace(hour=12 if t.hour >= 12 else 0)
+    for _ in range(2 * jours + 1):
+        b = sortie.lire(E.cle_objet(t))
+        if b: return t, b
+        t -= timedelta(hours=12)
+    return None, None
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Tendance J+0 → J+15 par cellule, depuis un objet v1")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--objet", help="objet .npz local")
+    src.add_argument("--r2", action="store_true", help="dernier run du jeu complet v1 sur R2 (R2_BUCKET = model-verif)")
+    ap.add_argument("--sortie", help="écrire le JSON dans ce fichier")
+    ap.add_argument("--publier", action="store_true", help=f"écrire {CLE_PUBLIQUE} dans le seau R2_BUCKET_PUBLIC")
+    a = ap.parse_args(argv)
+    if not (a.sortie or a.publier): ap.error("donner --sortie FICHIER et/ou --publier")
+
+    if a.objet:
+        octets = pathlib.Path(a.objet).read_bytes()
+    else:
+        init, octets = dernier_run_v1(E.SortieR2(), datetime.now(timezone.utc))
+        if octets is None:
+            print("aucun run v1 sur les 3 derniers jours : rien publié (l'ancien fichier reste, avec son âge)", file=sys.stderr)
+            return 1
+        print(f"run retenu : {init:%Y-%m-%d %H}z")
+    entete, tab = E.lire_objet(octets)
+    if entete.get("schema") != "v1" or len(entete["cellules"]) < 500:
+        print(f"objet refusé : schéma {entete.get('schema')}, {len(entete['cellules'])} cellules (jeu allégé ?)", file=sys.stderr)
+        return 1
+    doc = document(entete, tab, charger_seuils())
+    corps = json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    print(f"{len(doc['cellules'])} cellules × {len(doc['jours'])} jours ({doc['jours'][0]} → {doc['jours'][-1]}), {len(corps)/1024:.0f} Ko")
+    if a.sortie:
+        pathlib.Path(a.sortie).write_bytes(corps)
+    if a.publier:
+        seau = os.environ.get("R2_BUCKET_PUBLIC")
+        if not seau: raise SystemExit("R2_BUCKET_PUBLIC absent : rien publié")
+        os.environ["R2_BUCKET"] = seau
+        s = E.SortieR2()
+        s.s3.put_object(Bucket=s.seau, Key=CLE_PUBLIQUE, Body=corps, ContentType="application/json; charset=utf-8",
+                        CacheControl="public, max-age=600")
+        print(f"publié {s.seau}/{CLE_PUBLIQUE}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

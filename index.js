@@ -6029,6 +6029,47 @@ app.get('/site-forecast', async (req, res) => {
   }
 });
 
+// ── Tendance J+0 → J+15 d'un site (Profil du jour, P4, 07/12/2026) ──
+// GET /site-tendance?lat=&lon=
+// Météo GLOBALE par jour (T 2 m, vent 10 m, pluie en « jusqu'à X membres
+// sur 51 », désaccord RELATIF entre membres) tirée d'AIFS ENS (ECMWF).
+// Le calcul est fait par l'Action `ensemble-resume.yml`
+// (`ensemble-verif/tendance.py`), qui publie UN JSON public par run :
+// le serveur le lit au démarrage puis toutes les 3 h. Au clic du pilote,
+// rien n'est lu ni calculé : la cellule sort de la mémoire. Logique et
+// banc : lib/tendance.js, tools/tendance-selftest.js.
+// ⛔ Ne pas brancher ce désaccord sur la carte 0–48 h (AROME, non vérifiée
+// par ce banc). Réservé admin + bêta côté client.
+const TENDANCE = require('./lib/tendance');
+const TENDANCE_URL = `${WIND_GRID_BASE_URL}/ensemble/tendance/latest.json`;
+const TENDANCE_REFRESH_MS = 3 * 60 * 60 * 1000;
+let tendanceDoc = null; // dernier document valide ; un échec de lecture garde l'ancien
+
+async function refreshTendance() {
+  try {
+    const r = await fetch(TENDANCE_URL);
+    if (!r.ok) { console.warn(`⚠️ Tendance : HTTP ${r.status} (${tendanceDoc ? 'on garde le run ' + tendanceDoc.init : 'rien en mémoire'})`); return; }
+    const doc = await r.json();
+    if (!doc || doc.schema !== 1 || !doc.cellules || !Array.isArray(doc.jours)) { console.warn('⚠️ Tendance : document refusé (schéma)'); return; }
+    if (tendanceDoc && Date.parse(doc.init) < Date.parse(tendanceDoc.init)) return; // jamais revenir en arrière
+    tendanceDoc = doc;
+    console.log(`📅 Tendance AIFS ENS : run ${doc.init}, ${Object.keys(doc.cellules).length} cellules, ${doc.jours.length} jours`);
+  } catch (e) {
+    console.warn(`⚠️ Tendance : ${e.message}`);
+  }
+}
+
+app.get('/site-tendance', (req, res) => {
+  const lat = Number(req.query.lat);
+  const lon = Number(req.query.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    return res.status(400).json({ error: 'lat/lon invalides' });
+  }
+  const { status, body } = TENDANCE.reponseTendance(tendanceDoc, lat, lon, new Date());
+  if (status === 200) res.set('Cache-Control', 'public, max-age=600');
+  res.status(status).json(body);
+});
+
 // ── Sommets NOMMÉS autour d'un site (lot B, 05/08/2026) ──────────────
 // Carte d'identité d'un site, CONCEPTION_CARTE_IDENTITE_SITE_05-08.md §3.
 // La fiche d'un déco affiche le point le plus haut avoisinant et le vent
@@ -9690,6 +9731,8 @@ app.listen(PORT, async () => {
   // le premier poll (qui pose `calquesVoulus`), puis à la minuterie.
   setTimeout(() => void rafraichirCalques(), 5_000);
   setInterval(() => void rafraichirCalques(), CALQUES_REFRESH_MS);
+  refreshTendance(); // Tendance J+0 → J+15 (AIFS ENS), lue une fois puis toutes les 3 h
+  setInterval(refreshTendance, TENDANCE_REFRESH_MS);
   refreshMeteoFranceData(); // no-op silencieux si METEOFRANCE_API_KEY absente
   setInterval(refreshMeteoFranceData, MF_OBS_POLL_MS);
   // Infoclimat — LECTURE d'objets R2 écrits par le VPS, jamais un appel

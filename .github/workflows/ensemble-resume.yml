@@ -56,7 +56,7 @@ jobs:
         run: pip install --quiet dynamical-catalog xarray numpy boto3
 
       - name: Banc hors ligne
-        run: python3 ensemble-verif/test_ensemble_resume.py
+        run: python3 ensemble-verif/test_ensemble_resume.py && python3 ensemble-verif/test_tendance.py
 
       - name: Archiver les résumés
         env:
@@ -70,3 +70,19 @@ jobs:
           if [ -z "$DEPUIS" ]; then DEPUIS="$(date -u -d '2 days ago' +%F)"; fi
           python3 ensemble-verif/ensemble_resume.py --r2 \
             --depuis "$DEPUIS" --heures "${{ inputs.heures || '0,12' }}"
+
+      # Tendance J+0 → J+15 (Profil du jour, P4, 07/12/2026) : relit le
+      # DERNIER run du jeu complet v1 et publie un JSON public dans le seau
+      # des grilles (ensemble/tendance/latest.json), que le serveur lit au
+      # démarrage puis toutes les 3 h. Tourne même si l'archivage d'un
+      # vieux run a échoué : la tendance ne dépend que du plus récent.
+      - name: Publier la tendance
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONUNBUFFERED: "1"
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: model-verif
+          R2_BUCKET_PUBLIC: ${{ vars.R2_BUCKET_WIND }}
+        run: python3 ensemble-verif/tendance.py --r2 --publier
