@@ -1,0 +1,122 @@
+{
+ "periode": "2026-05-01 -> 2026-12-05",
+ "critere": {
+  "n_min": 200,
+  "terciles_min": 1.2,
+  "corr_min": 0.15
+ },
+ "variables": {
+  "t2m": {
+   "J0-J1": {
+    "de_h": 6,
+    "a_h": 25,
+    "bas": 0.696,
+    "haut": 0.914,
+    "n": 127012,
+    "ratio_terciles": 1.53,
+    "spearman": 0.18
+   },
+   "J1-J2": {
+    "de_h": 25,
+    "a_h": 49,
+    "bas": 0.794,
+    "haut": 1.041,
+    "n": 126903,
+    "ratio_terciles": 1.49,
+    "spearman": 0.18
+   },
+   "J2-J3": {
+    "de_h": 49,
+    "a_h": 73,
+    "bas": 0.887,
+    "haut": 1.174,
+    "n": 126289,
+    "ratio_terciles": 1.44,
+    "spearman": 0.16
+   },
+   "J3-J5": {
+    "de_h": 73,
+    "a_h": 121,
+    "bas": 1.078,
+    "haut": 1.474,
+    "n": 250733,
+    "ratio_terciles": 1.44,
+    "spearman": 0.16
+   },
+   "J5-J10": {
+    "de_h": 121,
+    "a_h": 241,
+    "bas": 1.7,
+    "haut": 2.432,
+    "n": 615891,
+    "ratio_terciles": 1.69,
+    "spearman": 0.23
+   },
+   "J10-J15": {
+    "de_h": 241,
+    "a_h": 361,
+    "bas": 2.49,
+    "haut": 3.295,
+    "n": 600328,
+    "ratio_terciles": 1.68,
+    "spearman": 0.23
+   }
+  },
+  "vent10": {
+   "J0-J1": {
+    "de_h": 6,
+    "a_h": 25,
+    "bas": 0.5,
+    "haut": 0.681,
+    "n": 126649,
+    "ratio_terciles": 1.45,
+    "spearman": 0.17
+   },
+   "J1-J2": {
+    "de_h": 25,
+    "a_h": 49,
+    "bas": 0.542,
+    "haut": 0.741,
+    "n": 126545,
+    "ratio_terciles": 1.47,
+    "spearman": 0.18
+   },
+   "J2-J3": {
+    "de_h": 49,
+    "a_h": 73,
+    "bas": 0.587,
+    "haut": 0.811,
+    "n": 125935,
+    "ratio_terciles": 1.5,
+    "spearman": 0.19
+   },
+   "J3-J5": {
+    "de_h": 73,
+    "a_h": 121,
+    "bas": 0.673,
+    "haut": 0.951,
+    "n": 250041,
+    "ratio_terciles": 1.55,
+    "spearman": 0.2
+   },
+   "J5-J10": {
+    "de_h": 121,
+    "a_h": 241,
+    "bas": 0.872,
+    "haut": 1.253,
+    "n": 614305,
+    "ratio_terciles": 1.62,
+    "spearman": 0.22
+   },
+   "J10-J15": {
+    "de_h": 241,
+    "a_h": 361,
+    "bas": 1.025,
+    "haut": 1.433,
+    "n": 598862,
+    "ratio_terciles": 1.62,
+    "spearman": 0.22
+   }
+  }
+ }
+}

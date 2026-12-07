@@ -181,6 +181,31 @@ def fiabilite(p: np.ndarray, obs: np.ndarray) -> dict:
             "skill": float(1 - brier / b_clim) if b_clim > 0 else float("nan"), "bins": lignes}
 
 
+def seuils_desaccord(rows: list, rap: dict, periode: str) -> dict:
+    """Coupures de terciles de la dispersion (sd des membres), par variable et
+    par tranche d'échéance : sous `bas` = membres d'accord, au-dessus de `haut`
+    = membres en désaccord. Une tranche qui n'a PAS passé le critère de retenue
+    reçoit null : on ne publie pas de coupure pour un signal non démontré. Le
+    texte affiché ne dit jamais « confiance » ni pourcentage : c'est un
+    désaccord RELATIF (le modèle est trop sûr de lui : rapport dispersion/erreur < 1)."""
+    out = {"periode": periode,
+           "critere": {"n_min": N_MIN_PAIRES, "terciles_min": RATIO_TERCILES_MIN, "corr_min": CORR_MIN},
+           "variables": {}}
+    for var, cs, cm, co in (("t2m", "t_sd", "t_moy", "t_obs"), ("vent10", "v_sd", "v_moy", "v_obs")):
+        out["variables"][var] = {}
+        for lo, hi, nom in TRANCHES:
+            m = rap["dispersion"][var].get(nom, {})
+            if m.get("verdict") != "UTILISABLE":
+                out["variables"][var][nom] = None
+                continue
+            sd = np.array([x[cs] for x in rows if x["tr"] == nom and np.isfinite(x[cs]) and np.isfinite(x[cm]) and np.isfinite(x[co])])
+            q1, q2 = np.quantile(sd, [1 / 3, 2 / 3])
+            out["variables"][var][nom] = {"de_h": lo, "a_h": hi, "bas": round(float(q1), 3), "haut": round(float(q2), 3),
+                                          "n": int(len(sd)), "ratio_terciles": round(m["ratio_terciles"], 2),
+                                          "spearman": round(m["spearman"], 2)}
+    return out
+
+
 def tranche_de(lead_h: int) -> str | None:
     for lo, hi, nom in TRANCHES:
         if lo <= lead_h < hi: return nom
@@ -349,6 +374,7 @@ def main(argv=None) -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--r2", action="store_true"); g.add_argument("--local")
     ap.add_argument("--cellules"); ap.add_argument("--prefixe")
+    ap.add_argument("--seuils", metavar="FICHIER", help="ecrit les coupures de terciles de dispersion (tranches retenues seulement)")
     ap.add_argument("--ecrire-cellules", metavar="FICHIER", help="écrit les cellules des aérodromes METAR de l emprise (pour l archive allégée) puis sort")
     ap.add_argument("--heures", default="0,12"); ap.add_argument("--json", help="écrit les mesures en JSON")
     a = ap.parse_args(argv)
@@ -386,6 +412,9 @@ def main(argv=None) -> int:
         rows += apparier(ent, tab, spc, metar)
     print(f"{nrun} runs lus, {len(rows)} paires", flush=True)
     rap = rapport(rows)
+    if a.seuils:
+        fin = a.jusqu_a or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        pathlib.Path(a.seuils).write_text(json.dumps(seuils_desaccord(rows, rap, a.depuis + " -> " + fin), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if a.json: pathlib.Path(a.json).write_text(json.dumps(rap, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
     print(texte(rap, f"{a.depuis} → {a.jusqu_a or 'aujourd’hui'} ({nrun} runs, {len(stations)} aérodromes)"))
     return 0
