@@ -6031,8 +6031,9 @@ app.get('/site-forecast', async (req, res) => {
 
 // ── Tendance J+0 → J+15 d'un site (Profil du jour, P4, 07/12/2026) ──
 // GET /site-tendance?lat=&lon=
-// Météo GLOBALE par jour (T 2 m, vent 10 m, pluie en « jusqu'à X membres
-// sur 51 », désaccord RELATIF entre membres) tirée d'AIFS ENS (ECMWF).
+// Météo GLOBALE par jour (T 2 m mini/maxi, vent 10 m, pluie en « jusqu'à X
+// membres sur 51 », désaccord RELATIF entre membres sur le VENT seul) tirée
+// d'AIFS ENS (ECMWF).
 // Le calcul est fait par l'Action `ensemble-resume.yml`
 // (`ensemble-verif/tendance.py`), qui publie UN JSON public par run :
 // le serveur le lit au démarrage puis toutes les 3 h. Au clic du pilote,
@@ -6050,7 +6051,7 @@ async function refreshTendance() {
     const r = await fetch(TENDANCE_URL);
     if (!r.ok) { console.warn(`⚠️ Tendance : HTTP ${r.status} (${tendanceDoc ? 'on garde le run ' + tendanceDoc.init : 'rien en mémoire'})`); return; }
     const doc = await r.json();
-    if (!doc || doc.schema !== 1 || !doc.cellules || !Array.isArray(doc.jours)) { console.warn('⚠️ Tendance : document refusé (schéma)'); return; }
+    if (!doc || doc.schema !== 2 || !doc.cellules || !Array.isArray(doc.jours)) { console.warn('⚠️ Tendance : document refusé (schéma)'); return; }
     if (tendanceDoc && Date.parse(doc.init) < Date.parse(tendanceDoc.init)) return; // jamais revenir en arrière
     tendanceDoc = doc;
     console.log(`📅 Tendance AIFS ENS : run ${doc.init}, ${Object.keys(doc.cellules).length} cellules, ${doc.jours.length} jours`);

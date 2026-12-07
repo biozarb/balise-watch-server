@@ -67,10 +67,11 @@ entete = {"init": "2026-12-07T00:00:00Z", "leads_h": leads, "membres": 51,
           "cellules": [[45.25, 6.75], [45.0, 6.0], [44.5, 5.5]], "attribution": "test"}
 z = lambda v: np.full((P, C), v, dtype=np.float16)
 tab = {"t2m_moy": z(2.0), "t2m_sd": z(0.5), "t2m_p10": z(0.0), "t2m_p90": z(4.0),
-       "vent10_moy": z(5.0), "vent10_sd": z(1.0), "vent10_p90": z(10.0), "p_pluie_1mm": z(0.0)}
+       "vent10_moy": z(5.0), "vent10_sd": z(1.0), "vent10_p10": z(2.5), "vent10_p90": z(10.0), "p_pluie_1mm": z(0.0)}
+tab["t2m_moy"][1, 0] = -3.0; tab["t2m_moy"][2, 0] = 7.0                     # 7 h et 13 h le 07
 tab["t2m_moy"][:, 1] = np.nan; tab["t2m_sd"][:, 1] = np.nan; tab["t2m_p10"][:, 1] = np.nan
 tab["t2m_p90"][:, 1] = np.nan; tab["vent10_moy"][:, 1] = np.nan; tab["vent10_sd"][:, 1] = np.nan
-tab["vent10_p90"][:, 1] = np.nan; tab["p_pluie_1mm"][:, 1] = np.nan          # cellule 1 : muette
+tab["vent10_p90"][:, 1] = np.nan; tab["vent10_p10"][:, 1] = np.nan; tab["p_pluie_1mm"][:, 1] = np.nan          # cellule 1 : muette
 tab["vent10_p90"][3, 0] = 12.0                                                # 18 h : rafale du jour
 tab["p_pluie_1mm"][1, 0] = 0.2; tab["p_pluie_1mm"][2, 0] = 0.4                # 6 h, 12 h le 07
 tab["p_pluie_1mm"][4, 0] = 0.9                                                # 24 h = 00 UTC le 08 → tranche 18-00 → le 07
@@ -81,9 +82,9 @@ verifie("jours de Paris : 07, 08, 09", jours == ["2026-12-07", "2026-12-08", "20
 verifie("clé de cellule à 2 décimales", "45.00,6.00" in doc["cellules"])
 
 # ── 1. Zéro / absence ────────────────────────────────────────────────
-verifie("cellule muette : température null", c1[0][I["t_moy"]] is None)
+verifie("cellule muette : température null", c1[0][I["t_min"]] is None and c1[0][I["t_max"]] is None)
 verifie("cellule muette : pluie null (pas 0)", c1[0][I["pluie_membres_max"]] is None)
-verifie("cellule muette : désaccord null", c1[0][I["desaccord_t"]] is None)
+verifie("cellule muette : désaccord null", c1[0][I["desaccord_v"]] is None)
 verifie("vraie absence de pluie le 08 : 0 (pas null)", c0[1][I["pluie_membres_max"]] == 0, c0[1])
 
 # ── 3 et 5. Pluie ────────────────────────────────────────────────────
@@ -94,9 +95,10 @@ verifie("le 09 : un seul pas (48 h = 1 h du matin)", c0[2][I["n_pas"]] == 1, c0[
 
 # ── Valeurs ──────────────────────────────────────────────────────────
 verifie("vent en km/h : 5 m/s = 18", c0[0][I["v_moy"]] == 18.0, c0[0])
-verifie("vent p90 du jour = maximum des pas : 12 m/s = 43", c0[0][I["v_p90"]] == 43.0, c0[0])
-verifie("fourchette T moyenne des p10/p90", (c0[0][I["t_p10"]], c0[0][I["t_p90"]]) == (0.0, 4.0))
-verifie("désaccord T du 07 : sd 0,5 < bas 1 → accord (0)", c0[0][I["desaccord_t"]] == 0, c0[0])
+verifie("vent max du jour = plus haut p90 : 12 m/s = 43", c0[0][I["v_max"]] == 43.0, c0[0])
+verifie("fourchette vent = moyennes p10/p90 : 9 → 38", (c0[0][I["v_p10"]], c0[0][I["v_p90"]]) == (9.0, 38.0), c0[0])
+verifie("T mini / maxi du 07 = −3 / 7", (c0[0][I["t_min"]], c0[0][I["t_max"]]) == (-3.0, 7.0), c0[0])
+verifie("aucun désaccord de température publié", not any(k.startswith("desaccord_t") for k in T.CHAMPS))
 verifie("désaccord V du 07 : sd 1,0 > haut 0,7 → désaccord (2)", c0[0][I["desaccord_v"]] == 2, c0[0])
 
 # ── 6. JSON strict ───────────────────────────────────────────────────

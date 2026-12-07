@@ -29,6 +29,12 @@
 #     publié non plus (gain faible, réserve des METAR automatiques).
 #   · NaN reste NaN → `null` dans le JSON. Jamais 0.
 #
+#  DÉCISIONS DE YANN (07/12) : pas de niveau de désaccord sur la
+#  TEMPÉRATURE (coupures d'aérodromes, sans saison : en hiver, en
+#  montagne, presque tout sort « désaccord », le niveau ne dit rien) ;
+#  température en MINI / MAXI du jour plutôt qu'en moyenne. Le désaccord
+#  du vent reste, et la carte le montre par la LARGEUR p10–p90.
+#
 #  LE JOUR. Un pas d'échéance (00/06/12/18 UTC) appartient au jour civil de
 #  Paris de son instant de validité (01/07/13/19 h l'hiver, 02/08/14/20 h
 #  l'été). La pluie, elle, est le cumul des 6 h QUI PRÉCÈDENT l'échéance :
@@ -67,10 +73,10 @@ FICHIER_SEUILS = ICI / "data" / "seuils-desaccord.json"
 FUSEAU = ZoneInfo("Europe/Paris")
 #: Clé PUBLIQUE (seau des grilles, lu par le serveur via r2.dev).
 CLE_PUBLIQUE = "ensemble/tendance/latest.json"
-SCHEMA_TENDANCE = 1
+SCHEMA_TENDANCE = 2
 SOURCE = "AIFS ENS, ECMWF"
 #: Ordre des valeurs d'un jour dans le JSON (une liste par jour, compacte).
-CHAMPS = ("t_moy", "t_p10", "t_p90", "v_moy", "v_p90", "desaccord_t", "desaccord_v",
+CHAMPS = ("t_min", "t_max", "v_moy", "v_p10", "v_p90", "v_max", "desaccord_v",
           "pluie_membres_max", "n_pas", "n_pas_pluie")
 MS_KMH = 3.6
 
@@ -113,6 +119,10 @@ def _nanmax(a):
     return float(np.nanmax(a)) if np.isfinite(a).any() else float("nan")
 
 
+def _nanmin(a):
+    return float(np.nanmin(a)) if np.isfinite(a).any() else float("nan")
+
+
 def _r(x: float, d: int = 1):
     """Arrondi pour le JSON ; NaN → None (null), JAMAIS 0."""
     return None if x is None or not np.isfinite(x) else round(float(x), d)
@@ -143,8 +153,8 @@ def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
     jour_pluie = [jour_local(v - timedelta(hours=3)) for v in valid]
     jours = sorted(set(jour_pas))
     f = lambda k: tab[k].astype(np.float32)                                # (pas, cellule)
-    T, Tsd, T10, T90 = f("t2m_moy"), f("t2m_sd"), f("t2m_p10"), f("t2m_p90")
-    V, Vsd, V90 = f("vent10_moy"), f("vent10_sd"), f("vent10_p90")
+    T = f("t2m_moy")
+    V, Vsd, V10, V90 = f("vent10_moy"), f("vent10_sd"), f("vent10_p10"), f("vent10_p90")
     PP = f("p_pluie_1mm")
     out = {}
     for ic, (la, lo) in enumerate(entete["cellules"]):
@@ -158,9 +168,10 @@ def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
             n_pas = int(np.isfinite(T[ip, ic]).sum())
             n_pas_pluie = int(np.isfinite(pluie).sum()) if ipl else 0
             lignes.append([
-                _r(_nanmean(T[ip, ic])), _r(_nanmean(T10[ip, ic])), _r(_nanmean(T90[ip, ic])),
-                _r(_nanmean(V[ip, ic]) * MS_KMH, 0), _r(_nanmax(V90[ip, ic]) * MS_KMH, 0),
-                desaccord_jour(Tsd[ip, ic], lj, seuils["t2m"]),
+                _r(_nanmin(T[ip, ic])), _r(_nanmax(T[ip, ic])),
+                _r(_nanmean(V[ip, ic]) * MS_KMH, 0),
+                _r(_nanmean(V10[ip, ic]) * MS_KMH, 0), _r(_nanmean(V90[ip, ic]) * MS_KMH, 0),
+                _r(_nanmax(V90[ip, ic]) * MS_KMH, 0),
                 desaccord_jour(Vsd[ip, ic], lj, seuils["vent10"]),
                 None if not np.isfinite(pmax) else int(round(pmax * N)),
                 n_pas, n_pas_pluie,
@@ -180,6 +191,8 @@ def document(entete: dict, tab: dict, seuils: dict, maintenant: datetime | None 
         "pas_deg": E.PAS_DEG, "emprise": E.EMPRISE,
         "champs": list(CHAMPS),
         "unites": {"t": "°C", "v": "km/h", "desaccord": "0 accord, 1 intermédiaire, 2 désaccord (terciles de la dispersion, relatif)"},
+        "t_def": "minimum et maximum de la MOYENNE d'ensemble aux pas du jour (1/7/13/19 h l'hiver) : extrêmes sous-échantillonnés",
+        "v_def": "v_moy, v_p10, v_p90 : moyennes sur les pas du jour (v_p90 − v_p10 = largeur du désaccord) ; v_max : plus haut p90 d'un pas",
         "pluie_def": "maximum, sur les tranches de 6 h du jour, du nombre de membres avec ≥ 1 mm ; minorant du nombre de membres pluvieux sur la journée",
         "genere_le": (maintenant or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         **t,
