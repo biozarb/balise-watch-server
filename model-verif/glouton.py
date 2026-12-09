@@ -53,7 +53,8 @@ DAY_S = 86400
 
 def serie_balise(lignes: list[dict], unit: str, jour0_s: int,
                  lead_by_offset: dict[int, int], poids: dict,
-                 prior_s2: dict, prior_fin: dict, utc_offset_s: int) -> dict | None:
+                 prior_s2: dict, prior_fin: dict, utc_offset_s: int,
+                 prior_raf: dict | None = None) -> dict | None:
     """La série servie d'UNE balise, ou `None` si aucune heure ne sort.
 
     `lignes` : les lignes de la collecte du jour pour cette balise.
@@ -61,6 +62,7 @@ def serie_balise(lignes: list[dict], unit: str, jour0_s: int,
     de SA classe d'échéance (+6, +24, +48 h), exactement comme la notation.
     """
     par_t: dict[int, tuple[float, float | None]] = {}
+    raf_t: dict[int, float] = {}
     jours: list[dict] = []
     for offset, lead in sorted(lead_by_offset.items()):
         p = poids.get((unit, lead))
@@ -90,8 +92,24 @@ def serie_balise(lignes: list[dict], unit: str, jour0_s: int,
         for c in corr:
             par_t[c.t // 1000] = (round(c.fcst_speed, 1),
                                   None if c.fcst_dir is None else round(c.fcst_dir))
+        # ── la rafale : celle du mélange × la pente de site de la balise.
+        # ⛔ Même règle que le vent : sans pente, PAS de rafale (jamais
+        # le mélange brut). Sonde du 09/12 (356 000 h, +6 h) : mélange +
+        # pente 5,41 km/h d'erreur et 19 % de fausses alertes à 30 km/h,
+        # contre 7,68 et 35 % pour AROME HD, à détection égale (77 / 78 %).
+        # ⓘ Une rafale n'est jamais sous le vent moyen : si la correction
+        # les croise, la rafale prend la valeur du vent moyen.
+        n_raf = 0
+        pr = (prior_raf or {}).get((unit, MX.MODEL_MIX, lead))
+        if pr is not None:
+            for i, g in enumerate(mix["gust"]):
+                t = mix["t0"] + i * mix["step_s"]
+                if t in par_t and debut <= t < debut + DAY_S and S._finite(g):
+                    raf_t[t] = round(max(float(g) * pr[0], par_t[t][0]), 1)
+                    n_raf += 1
         jours.append({"offset": offset, "lead_h": lead, "niveau": niveau,
-                      "n_membres": mix["mix_n"], "n_heures": len(corr)})
+                      "n_membres": mix["mix_n"], "n_heures": len(corr),
+                      "n_rafales": n_raf})
     if not par_t:
         return None
     t0, t_fin = min(par_t), max(par_t)
@@ -101,12 +119,16 @@ def serie_balise(lignes: list[dict], unit: str, jour0_s: int,
     for t, (sp, di) in par_t.items():
         i = (t - t0) // MX.MIX_STEP_S
         speed[i], direction[i] = sp, di
-    return {"t0": t0, "speed": speed, "dir": direction, "jours": jours}
+    out = {"t0": t0, "speed": speed, "dir": direction, "jours": jours}
+    if raf_t:
+        out["gust"] = [raf_t.get(t0 + i * MX.MIX_STEP_S) for i in range(n)]
+    return out
 
 
 def produire(rows: list[dict], jour0: datetime, lead_by_offset: dict[int, int],
              poids: dict, prior_s2: dict, prior_fin: dict,
-             utc_offset_s: int, sources=("pioupiou",)) -> dict:
+             utc_offset_s: int, sources=("pioupiou",),
+             prior_raf: dict | None = None) -> dict:
     """Le document publié. Pure : aucune lecture, aucune écriture."""
     jour0_s = int(jour0.replace(tzinfo=timezone.utc).timestamp())
     par_unite: dict[str, list[dict]] = {}
@@ -116,7 +138,7 @@ def produire(rows: list[dict], jour0: datetime, lead_by_offset: dict[int, int],
     stations: dict[str, dict] = {}
     for unit, lignes in sorted(par_unite.items()):
         s = serie_balise(lignes, unit, jour0_s, lead_by_offset, poids,
-                         prior_s2, prior_fin, utc_offset_s)
+                         prior_s2, prior_fin, utc_offset_s, prior_raf)
         if s is None:
             continue
         s["lat"], s["lon"] = lignes[0].get("lat"), lignes[0].get("lon")
@@ -141,7 +163,8 @@ def publier(J, root: pathlib.Path, st, jour0: datetime, naiss, utc_offset_s: int
                    J.prior_poids(root, jour0, naiss=naiss),
                    J.prior_biais(root, jour0, naiss=naiss),
                    J.prior_biais_fin(root, jour0, naiss=naiss),
-                   utc_offset_s)
+                   utc_offset_s,
+                   prior_raf=J.prior_rafale(root, jour0, naiss=naiss))
     doc["as_of"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     n = len(doc["stations"])
     heures = sum(sum(j["n_heures"] for j in s["jours"]) for s in doc["stations"].values())
@@ -149,7 +172,8 @@ def publier(J, root: pathlib.Path, st, jour0: datetime, naiss, utc_offset_s: int
                        if any(j["offset"] == o for j in s["jours"]))
                 for o in J.LEAD_BY_OFFSET}
     print(f"  glouton : {n}/{doc['n_balises_vues']} balise(s) servie(s), {heures} heure(s) — "
-          + ", ".join(f"J+{o} : {k}" for o, k in sorted(par_jour.items())))
+          + ", ".join(f"J+{o} : {k}" for o, k in sorted(par_jour.items()))
+          + f" — rafales : {sum(1 for s in doc['stations'].values() if 'gust' in s)} balise(s)")
     if n == 0:
         # ⛔ On ne remplace pas un fichier servi par un fichier vide : l'écran
         # lit `emis`, voit qu'il est vieux, et se tait de lui-même.

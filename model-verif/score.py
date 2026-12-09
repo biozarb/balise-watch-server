@@ -2422,14 +2422,19 @@ def daily_rows(day: datetime, snapshots: dict[int, list[dict]],
             # partir du même plancher d'heures que le vent. Les rafales
             # n'entrent ni dans le rang, ni dans le biais, ni dans le
             # mélange : ce sont des colonnes de plus, rien d'autre.
+            # ⓘ Le mélange est noté en rafale AUSSI depuis le lot GLOUTON
+            # (il en porte une, cf. `melange.melanger`) : c'est sa pente
+            # que `glouton.py` sert.
             rafale = S.GustError(0, None, None, 0, 0, 0)
-            if row.get("gust") and not row.get("synthese"):
+            sommes_rafale = None
+            if row.get("gust"):
                 _g = row["gust"]
                 _gp = S.pair_gust(sub_t, [_g[i] if i < len(_g) else None
                                           for i in idx],
                                   gust_by_st.get(key) or [], pas_s * 1000)
                 if len(_gp) >= plancher_du_pas(pas_s):
                     rafale = S.gust_error(_gp)
+                    sommes_rafale = S.gust_sommes(_gp)
 
             rows.append({
                 "day": day.strftime("%Y-%m-%d"),
@@ -2492,6 +2497,9 @@ def daily_rows(day: datetime, snapshots: dict[int, list[dict]],
                 "gust_hit": rafale.hit if rafale.n else None,
                 "gust_false_alarm": rafale.false_alarm if rafale.n else None,
                 "gust_miss": rafale.miss if rafale.n else None,
+                # Clé PRIVÉE (même patron que `_murphy`) : elle vit dans
+                # le cache de rejeu, jamais en base. `prior_rafale` la relit.
+                CLE_RAFALE: sommes_rafale,
                 # ── lot L19 : les sommes par cellule, clé PRIVÉE ───────
                 # Même patron que `_murphy` : elles voyagent dans le
                 # cache de rejeu, `_pour_la_base` les retire, et
@@ -2814,6 +2822,49 @@ def prior_biais_fin(root: pathlib.Path, day: datetime,
                 continue                       # lot L15-bis : autre endroit
             out.setdefault(key, BF.PriorFin()).push(di, sommes)
     return {k: v for k, v in out.items() if not v.vide()}
+
+
+#: La clé privée des sommes de rafale (lot GLOUTON, 09/12/2026).
+CLE_RAFALE = "_rafale"
+#: Bornes de la pente de rafale — celles de la sonde du 09/12 qui a
+#: mesuré le gain (mélange + pente : 5,41 km/h contre 7,68 pour AROME HD).
+RAFALE_PENTE_MIN, RAFALE_PENTE_MAX = 0.4, 2.5
+
+
+def prior_rafale(root: pathlib.Path, day: datetime,
+                 naiss: dict[str, str] | None = None,
+                 n_jours: int | None = None) -> dict:
+    """La pente de site de la RAFALE, sur les jours STRICTEMENT avant
+    `day` : `{(unit, model, lead): (pente, n_jours)}`.
+
+    `Σ obs·prévu / Σ prévu²` sur les sommes `_rafale` du cache de rejeu.
+    Sous `BIAIS_MIN_JOURS` journées, ou hors bornes : pas de pente, et
+    `glouton.py` ne sert alors pas de rafale.
+    ⓘ Un cache écrit avant le 09/12 ne porte pas la clé : la pente
+    n'existe qu'après `BIAIS_MIN_JOURS` nuits. Ce n'est pas une panne.
+    """
+    acc: dict[tuple, list] = {}
+    for k in range(n_jours or BIAIS_PRIOR_JOURS, 0, -1):
+        d = day - timedelta(days=k)
+        for r in replay_read(root, d) or []:
+            s = r.get(CLE_RAFALE)
+            if not s:
+                continue
+            key = (f"{r['source']}:{r['station_id']}", r["model"], r["lead_h"])
+            if avant_naissance(naiss, key[0], d):
+                continue
+            a = acc.setdefault(key, [0.0, 0.0, 0])
+            a[0] += float(s[0])
+            a[1] += float(s[1])
+            a[2] += 1
+    out: dict[tuple, tuple] = {}
+    for key, (sof, sff, n) in acc.items():
+        if n < BIAIS_MIN_JOURS or sff <= 0:
+            continue
+        pente = sof / sff
+        if RAFALE_PENTE_MIN <= pente <= RAFALE_PENTE_MAX:
+            out[key] = (pente, n)
+    return out
 
 
 def prior_poids(root: pathlib.Path, day: datetime,

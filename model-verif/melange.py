@@ -302,14 +302,24 @@ def melanger(rows: Sequence[dict], poids: dict[str, float] | None,
     speed: list[float | None] = []
     direction: list[float | None] = []
     spread: list[float | None] = []
+    # Lot GLOUTON (09/12/2026) : la rafale du mélange. Une moyenne
+    # SCALAIRE pondérée des rafales des membres qui en portent à cette
+    # heure, poids renormalisés — une rafale n'a pas de cap. `None` si
+    # moins de `MIX_MIN_MEMBRES` en portent : la rafale d'un seul modèle
+    # n'est pas celle d'un mélange.
+    gust: list[float | None] = []
     for i in range(n):
         t = t0 + i * MIX_STEP_S
         vec: list[tuple[float, float, float]] = []   # (w, u, v)
         sca: list[tuple[float, float]] = []           # (w, force)
+        raf: list[tuple[float, float]] = []           # (w, rafale)
         for r, idx in zip(membs, par_t):
             j = idx.get(t)
             if j is None:
                 continue
+            _g = r.get("gust")
+            if _g and j < len(_g) and S._finite(_g[j]):
+                raf.append((w_of[r["model"]], float(_g[j])))
             sp = (r.get("speed") or [None] * (j + 1))[j]
             if not S._finite(sp):
                 continue
@@ -339,6 +349,8 @@ def melanger(rows: Sequence[dict], poids: dict[str, float] | None,
             speed.append(None)
             direction.append(None)
             spread.append(None)
+        gust.append(round(sum(w * g for w, g in raf) / sum(w for w, _ in raf), 3)
+                    if len(raf) >= MIX_MIN_MEMBRES else None)
 
     base = membs[0]
     return {
@@ -350,7 +362,7 @@ def melanger(rows: Sequence[dict], poids: dict[str, float] | None,
         # plus vieux sans que `lead_exact_h` mente dans le sens flatteur.
         "fetched_at": min(r["fetched_at"] for r in membs),
         "t0": t0, "step_s": MIX_STEP_S,
-        "speed": speed, "dir": direction, "gust": [None] * n,
+        "speed": speed, "dir": direction, "gust": gust,
         "spread": spread, "mix_n": len(membs),
         "mix_membres": sorted(w_of),
         "synthese": model, "hors_caractere": True,

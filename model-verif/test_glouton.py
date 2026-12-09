@@ -81,6 +81,20 @@ def main() -> int:
     check("une heure où un membre manque : poids renormalisés, pas tirée vers zéro",
           t["speed"][0] == 12.0 and t["speed"][12] == 15.0, str((t["speed"][0], t["speed"][12])))
 
+    print("── la rafale ──")
+    check("sans pente de rafale : pas de champ gust", "gust" not in s)
+    rg = [dict(ligne("1", "a", 10.0), gust=[20.0] * 72), dict(ligne("1", "b", 20.0), gust=[40.0] * 72)]
+    praf = {(u1, MX.MODEL_MIX, 6): (0.8, 9), (u1, MX.MODEL_MIX, 24): (0.2, 9)}
+    g = G.produire(rg, JOUR, LEADS, poids, s2, {}, 3600, prior_raf=praf)["stations"][u1]
+    # J+0 : 0,75×20 + 0,25×40 = 25 ; × 0,8 = 20
+    check("J+0 : rafale du mélange × pente", g["gust"][:24] == [20.0] * 24, str(g["gust"][:3]))
+    # J+1 : 30 × 0,2 = 6, sous le vent moyen servi (7,5) → 7,5
+    check("⛔ jamais sous le vent moyen servi", g["gust"][24:] == [7.5] * 24, str(g["gust"][24:27]))
+    check("le compte des rafales voyage", [j["n_rafales"] for j in g["jours"]] == [24, 24])
+    un = [dict(ligne("1", "a", 10.0), gust=[20.0] * 72), ligne("1", "b", 20.0)]
+    check("un seul membre avec rafale : pas de rafale de mélange",
+          "gust" not in G.produire(un, JOUR, LEADS, poids, s2, {}, 3600, prior_raf=praf)["stations"][u1])
+
     print("── publier ──")
 
     class Faux:
@@ -90,6 +104,7 @@ def main() -> int:
         prior_poids = staticmethod(lambda root, day, naiss=None: poids)
         prior_biais = staticmethod(lambda root, day, naiss=None: s2)
         prior_biais_fin = staticmethod(lambda root, day, naiss=None: {})
+        prior_rafale = staticmethod(lambda root, day, naiss=None: {})
 
     class Stock:
         def __init__(self):

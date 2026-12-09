@@ -451,6 +451,17 @@ def gust_error(pairs: Sequence[GustPair],
                      hit=hit, false_alarm=fa, miss=miss)
 
 
+def gust_sommes(pairs: Sequence[GustPair]) -> list | None:
+    """`[Σ obs·prévu, Σ prévu², n]` — de quoi recomposer, une fois
+    ADDITIONNÉES sur plusieurs jours, la pente de site de la rafale
+    (régression par l'origine, `Σof / Σff`). Des sommes et pas une pente
+    du jour : une journée de deux heures pèserait autant qu'une de 24."""
+    if not pairs:
+        return None
+    return [round(math.fsum(p.obs * p.fcst for p in pairs), 3),
+            round(math.fsum(p.fcst * p.fcst for p in pairs), 3), len(pairs)]
+
+
 # ══════════════════════════════════════════════════════════════════
 #  VENT FORT — le garde-fou anti-lissage (lot GARDE-FOU, 09/12/2026)
 # ══════════════════════════════════════════════════════════════════

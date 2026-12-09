@@ -183,7 +183,13 @@ def test_chaine():
           all(s[k] is None for k in ("gust_n_hours", "gust_mae", "gust_bias",
                                      "gust_hit", "gust_false_alarm", "gust_miss")))
     m = R[("1", "melange")]
-    check("ligne de synthèse : pas notée en rafale", m["gust_n_hours"] is None)
+    check("ligne de synthèse : notée en rafale elle aussi (lot GLOUTON)",
+          m["gust_n_hours"] == 24)
+    sr = a[J.CLE_RAFALE]
+    check("les sommes de la pente : [Σof, Σff, n]",
+          sr[2] == 24 and proche(sr[0], 23 * 25 * 28 + 45 * 50, 1e-2)
+          and proche(sr[1], 23 * 28 * 28 + 50 * 50, 1e-2), str(sr))
+    check("sans rafale : la clé existe et vaut None", J.CLE_RAFALE in s and s[J.CLE_RAFALE] is None)
     o = R[("2", "modele_a")]
     check("balise sans rafale : None, pas 0 fausse alerte",
           o["gust_n_hours"] is None and o["gust_false_alarm"] is None)
