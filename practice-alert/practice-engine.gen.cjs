@@ -223,6 +223,48 @@ function convectiveCeilingAmsl(groundAltM, ziAglM) {
   return groundAltM + ziAglM;
 }
 
+// src/lib/layerWind.ts
+var TOP_ALT_M = WIND_GRID_LEVEL_ALTS[WIND_GRID_LEVEL_ALTS.length - 1];
+function layerLevelsFor(groundAltM) {
+  if (groundAltM == null || !Number.isFinite(groundAltM) || groundAltM > TOP_ALT_M) return [];
+  const { lo } = windGridBracket(groundAltM);
+  return WIND_GRID_LEVELS.slice(WIND_GRID_LEVELS.indexOf(lo));
+}
+function layerMaxKmh(groundAltM, ceilingAmslM, sample) {
+  if (groundAltM == null || !Number.isFinite(groundAltM) || groundAltM > TOP_ALT_M) return null;
+  const bottom = groundAltM;
+  const roof = Math.min(Math.max(ceilingAmslM ?? bottom, bottom), TOP_ALT_M);
+  const heights = [bottom, ...WIND_GRID_LEVEL_ALTS.filter((a) => a > bottom && a < roof), roof];
+  const cache = /* @__PURE__ */ new Map();
+  const uvAt = (lv) => {
+    if (!cache.has(lv)) {
+      const s = sample(lv);
+      if (!s) cache.set(lv, null);
+      else {
+        const r = s.dirDeg * Math.PI / 180;
+        cache.set(lv, { u: -s.speedKmh * Math.sin(r), v: -s.speedKmh * Math.cos(r) });
+      }
+    }
+    return cache.get(lv);
+  };
+  let max = 0;
+  for (const z of heights) {
+    const { lo, hi, blend } = windGridBracket(z);
+    const a = uvAt(lo);
+    if (!a) return null;
+    let { u, v } = a;
+    if (hi !== lo) {
+      const b = uvAt(hi);
+      if (!b) return null;
+      const k = Math.min(1, Math.max(0, blend));
+      u = a.u + (b.u - a.u) * k;
+      v = a.v + (b.v - a.v) * k;
+    }
+    max = Math.max(max, Math.hypot(u, v));
+  }
+  return max;
+}
+
 // src/lib/siteDay.ts
 var DAY_FIRST_HOUR = 7;
 var DAY_LAST_HOUR = 20;
@@ -269,7 +311,7 @@ var PLOUF_MAX_CLASS = 1;
 var LOCAL_MIN_CEIL_GAIN_M = 500;
 var DIST_MIN_CLASS = 2;
 var DIST_MIN_CEIL_GAIN_M = 1e3;
-var DIST_MAX_ALOFT_KMH = 30;
+var LAYER_MAX_KMH = 25;
 var DIST_MIN_HOURS = 4;
 var PLOUF_MIN_HOURS = 1;
 var LOCAL_MIN_HOURS = 2;
@@ -283,21 +325,22 @@ function dayPractices(rows, opts) {
   const flightMaxGustKmh = pilotGust ?? FLIGHT_MAX_GUST_KMH;
   const ploufMaxGustKmh = Math.min(PLOUF_MAX_GUST_KMH, pilotGust ?? PLOUF_MAX_GUST_KMH);
   const gustOk = (r, max) => r.gustKmh != null && r.gustKmh <= max;
+  const layerOk = (r) => r.layerMaxKmh != null && r.layerMaxKmh <= LAYER_MAX_KMH;
   const g = opts.groundAltM;
   const base = (r) => r.face === "face" && r.deco != null && r.wstar != null;
   const cls = (r) => energyClassOf(r.wstar);
   const ceilGain = (r) => g != null && r.ceilingAmslM != null ? r.ceilingAmslM - g : null;
   const keep = {
-    plouf: (r) => base(r) && r.deco.speedKmh <= ploufMaxKmh && gustOk(r, ploufMaxGustKmh) && cls(r) <= PLOUF_MAX_CLASS,
+    plouf: (r) => base(r) && r.deco.speedKmh <= ploufMaxKmh && gustOk(r, ploufMaxGustKmh) && layerOk(r) && cls(r) <= PLOUF_MAX_CLASS,
     local: (r) => {
-      if (!base(r) || r.deco.speedKmh > flightMaxKmh || !gustOk(r, flightMaxGustKmh) || r.wstar < THERMAL_MIN_WSTAR) return false;
+      if (!base(r) || r.deco.speedKmh > flightMaxKmh || !gustOk(r, flightMaxGustKmh) || !layerOk(r) || r.wstar < THERMAL_MIN_WSTAR) return false;
       const gain = ceilGain(r);
       return gain != null && gain >= LOCAL_MIN_CEIL_GAIN_M;
     },
     distance: (r) => {
       if (!keep.local(r) || cls(r) < DIST_MIN_CLASS) return false;
       const gain = ceilGain(r);
-      return gain >= DIST_MIN_CEIL_GAIN_M && r.aloft != null && r.aloft.speedKmh <= DIST_MAX_ALOFT_KMH;
+      return gain >= DIST_MIN_CEIL_GAIN_M;
     }
   };
   const minHours = { plouf: PLOUF_MIN_HOURS, local: LOCAL_MIN_HOURS, distance: DIST_MIN_HOURS };
@@ -348,6 +391,7 @@ function levelsForDecos(decos) {
     if (t.status !== "ok") continue;
     for (const lv of crestLevelsToFetch(crestLevels(t.altM))) set.add(lv);
   }
+  for (const d of decos) for (const lv of layerLevelsFor(d.altM)) set.add(lv);
   return [...set];
 }
 var FieldCache = class {
@@ -413,15 +457,23 @@ function rowsForDeco(deco, grids, dayKey, cache) {
       }
     }
     const th = grids.thermal && grids.thermal.times.includes(iso) ? readThermalField(cache.thermalAt(grids.thermal, iso), deco.lat, deco.lon) : null;
+    const ceilingAmslM = convectiveCeilingAmsl(deco.altM, th?.zi ?? null);
+    const layer = layerMaxKmh(deco.altM, ceilingAmslM, (lv) => {
+      const g = grids.alt[lv] ?? null;
+      if (!g || !g.times.includes(iso)) return null;
+      const uv2 = readWindFieldUV(cache.windAt(g, iso), deco.lat, deco.lon);
+      return uv2 ? windFromUV(uv2.u, uv2.v) : null;
+    });
     out.push({
       iso,
       hour,
       deco: decoW,
       gustKmh,
+      layerMaxKmh: layer,
       face: decoW ? faceQualifier(decoW.dirDeg, orientations, CORRIDOR_FACE_MAX_DEG, CORRIDOR_DOS_MIN_DEG) : null,
       aloft,
       wstar: th?.wstar ?? null,
-      ceilingAmslM: convectiveCeilingAmsl(deco.altM, th?.zi ?? null)
+      ceilingAmslM
     });
   }
   return out;
