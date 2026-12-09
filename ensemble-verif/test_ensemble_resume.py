@@ -55,20 +55,41 @@ base = {v: np.zeros((M, P, C), dtype=np.float32) for v in E.VARIABLES_SOURCE}
 base["precipitation_surface"][:] = 2.0 / E.SEC_6H            # 2 mm sur 6 h, en mm/s
 base["wind_u_10m"][:] = 3.0; base["wind_v_10m"][:] = 4.0     # 5 m/s
 base["total_cloud_cover_atmosphere"][:] = 90.0
+base["pressure_reduced_to_mean_sea_level"][:] = 101325.0        # Pa
 res = E.construire_resume(base)
 verifie("précipitation : 2 mm/6 h", np.allclose(res["precip6h_moy"].astype(np.float32), 2.0, atol=1e-2))
 verifie("vent 3-4-5", np.allclose(res["vent10_moy"].astype(np.float32), 5.0))
+# ── Flux à 500 hPa (09/12) ──────────────────────────────────────────
+lats = np.array([46.0, 45.75, 45.5, 45.25, 45.0])                 # décroissantes, comme dynamical.org
+lons = np.array([6.0, 6.25, 6.5, 6.75, 7.0])
+zz = np.repeat((5600.0 - 100.0 * (lats - 45.5))[:, None], 5, axis=1)  # Z baisse vers le NORD → flux d'OUEST (u > 0)
+ug, vg = E.geostrophe(zz, lats, lons)
+f0 = 2 * E.OMEGA * np.sin(np.deg2rad(45.5)); attendu = E.G0 / f0 * 100.0 / (E.RAYON_TERRE_M * np.deg2rad(1.0))
+verifie("Z baisse vers le nord → flux d'ouest (u > 0, v ≈ 0)", ug[2, 2] > 0 and abs(vg[2, 2]) < 1e-6, (ug[2, 2], vg[2, 2]))
+verifie("vitesse géostrophique ≈ g/f · ∂Z/∂y (±2 %)", abs(ug[2, 2] / attendu - 1) < 0.02, (ug[2, 2], attendu))
+zs = np.repeat((5600.0 + 100.0 * (lons - 6.5))[None, :], 5, axis=0) # Z monte vers l'EST → flux de SUD (v > 0)
+verifie("Z monte vers l'est → flux de sud (v > 0)", E.geostrophe(zs, lats, lons)[1][2, 2] > 0)
+u4 = np.array([[1.0], [1.0], [1.0], [-1.0]]); v4 = np.zeros((4, 1))           # 3 d'ouest, 1 d'est
+um, vm = u4.mean(0), v4.mean(0)
+verifie("accord de direction : 3 membres sur 4", np.allclose(E.accord_direction(u4, v4, um, vm), 0.75))
+u5 = np.vstack([u4, [[np.nan]]]); v5 = np.vstack([v4, [[np.nan]]])
+verifie("membre NaN hors dénominateur", np.allclose(E.accord_direction(u5, v5, um, vm), 0.75))
+verifie("vecteur moyen nul → NaN (pas 0)", np.isnan(E.accord_direction(np.array([[1.0], [-1.0]]), np.zeros((2, 1)), np.zeros(1), np.zeros(1))).all())
+b2 = dict(base); b2["flux500_u"] = np.full((M, P, C), 10.0, np.float32); b2["flux500_v"] = np.zeros((M, P, C), np.float32)
+r2 = E.construire_resume(b2)
+verifie("flux archivé : u moyen 10, accord 1", np.allclose(r2["flux500_u_moy"].astype(np.float32), 10) and (r2["flux500_accord"] == 1).all())
+verifie("pression Pa → hPa : 1013,25 (float32)", np.allclose(res["pmsl_moy"], 1013.25, atol=0.01))
 verifie("p_pluie_1mm = 1 (2 mm ≥ 1)", (res["p_pluie_1mm"] == 1).all())
 verifie("p_couvert = 1 à 90 %", (res["p_couvert"] == 1).all())
 verifie("p_ciel_clair = 0 à 90 %", (res["p_ciel_clair"] == 0).all())
-verifie("33 tableaux (6 grandeurs × 5 stats + 3 probabilités)", len(res) == 33, len(res))
-verifie("tous float16", all(a.dtype == np.float16 for a in res.values()))
+verifie("38 tableaux (7 grandeurs × 5 stats + 3 probabilités)", len(res) == 38, len(res))
+verifie("float16 partout sauf la pression (float32)", all(a.dtype == (np.float32 if k.startswith("pmsl_") else np.float16) for k, a in res.items()))
 
 # ── 4. Clés ──────────────────────────────────────────────────────────
 paris = timezone(timedelta(hours=1))
-verifie("clé UTC", E.cle_objet(datetime(2026, 12, 6, 1, 0, tzinfo=paris)) == "ensemble/aifs-ens/v1/20261206/00z.npz",
+verifie("clé UTC", E.cle_objet(datetime(2026, 12, 6, 1, 0, tzinfo=paris)) == "ensemble/aifs-ens/v2/20261206/00z.npz",
         E.cle_objet(datetime(2026, 12, 6, 1, 0, tzinfo=paris)))
-verifie("clé porte le schéma", "/v1/" in E.cle_objet(datetime(2026, 12, 6, 12, tzinfo=timezone.utc)))
+verifie("clé porte le schéma", "/v2/" in E.cle_objet(datetime(2026, 12, 6, 12, tzinfo=timezone.utc)))
 
 # ── 5. Cellules et rattrapage ────────────────────────────────────────
 verifie("cellule : 45,9 / 6,0 → 46,0 / 6,0", E.cellule_de(45.9, 6.0) == (46.0, 6.0))

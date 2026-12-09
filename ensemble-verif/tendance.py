@@ -35,6 +35,22 @@
 #  température en MINI / MAXI du jour plutôt qu'en moyenne. Le désaccord
 #  du vent reste, et la carte le montre par la LARGEUR p10–p90.
 #
+#  AJOUTS DU 09/12 (demande Yann) :
+#   · PRESSION réduite au niveau de la mer (archive v2) : moyenne du jour et
+#     fourchette p10–p90 (moyennes des pas), hPa. `desaccord_p` (0/1/2) n'est
+#     rempli que si `seuils-desaccord.json` porte des coupures `pmsl`
+#     validées par le banc (QNH des METAR) ; sinon null, et rien ne s'affiche.
+#   · CIEL CLAIR, avec réserve : nombre de membres (sur N) qui voient ≤ 25 %
+#     de nuages au pas le plus proche de 13 h (Paris). Le seul indicateur de
+#     nuages que le banc n'a pas écarté (gain +0,03 à +0,16 ; METAR
+#     automatiques aveugles aux cirrus). ⛔ Toujours aucune probabilité de
+#     couvert, aucune nébulosité moyenne.
+#   · FLUX GÉNÉRAL à 500 hPa (vent géostrophique, archive v2) au pas le plus
+#     proche de 13 h : direction d'OÙ il vient (°), vitesse (km/h) et nombre
+#     de membres (sur N) dans le même secteur (± 45°). Un FAIT sur la
+#     dispersion des membres, pas une confiance ; non vérifiable (pas
+#     d'observation en altitude dans le banc).
+#
 #  LE JOUR. Un pas d'échéance (00/06/12/18 UTC) appartient au jour civil de
 #  Paris de son instant de validité (01/07/13/19 h l'hiver, 02/08/14/20 h
 #  l'été). La pluie, elle, est le cumul des 6 h QUI PRÉCÈDENT l'échéance :
@@ -73,11 +89,13 @@ FICHIER_SEUILS = ICI / "data" / "seuils-desaccord.json"
 FUSEAU = ZoneInfo("Europe/Paris")
 #: Clé PUBLIQUE (seau des grilles, lu par le serveur via r2.dev).
 CLE_PUBLIQUE = "ensemble/tendance/latest.json"
-SCHEMA_TENDANCE = 2
+SCHEMA_TENDANCE = 3
 SOURCE = "AIFS ENS, ECMWF"
 #: Ordre des valeurs d'un jour dans le JSON (une liste par jour, compacte).
 CHAMPS = ("t_min", "t_max", "v_moy", "v_p10", "v_p90", "v_max", "desaccord_v",
-          "pluie_membres_max", "n_pas", "n_pas_pluie")
+          "pluie_membres_max", "n_pas", "n_pas_pluie",
+          "p_moy", "p_p10", "p_p90", "desaccord_p", "clair_membres", "clair_heure",
+          "flux_dir", "flux_kmh", "flux_membres")
 MS_KMH = 3.6
 
 # ──────────────────────────────────────────────────────────────────────
@@ -91,7 +109,7 @@ def charger_seuils(fichier=None) -> dict:
 def coupures_du_pas(seuils_var: dict, lead_h: int):
     """(bas, haut) de la tranche qui contient `lead_h`, ou None (tranche non
     retenue, ou échéance hors tranches comme 0 h)."""
-    for t in seuils_var.values():
+    for t in (seuils_var or {}).values():
         if t and t["de_h"] <= lead_h < t["a_h"]:
             return t["bas"], t["haut"]
     return None
@@ -139,6 +157,32 @@ def desaccord_jour(sd: np.ndarray, leads: list[int], seuils_var: dict):
     return niveau(float(np.mean(sds)), float(np.mean(bas)), float(np.mean(haut)))
 
 
+def clair_midi(cl: np.ndarray, ip: list[int], heure_pas: list[int], N: int):
+    """(membres, heure locale) au pas du jour le plus proche de 13 h ; (None,
+    None) si le jour n'a pas de pas entre 10 h et 16 h (la nuit ne dit rien
+    d'un ciel de vol) ou si la valeur manque."""
+    cand = [i for i in ip if 10 <= heure_pas[i] <= 16]
+    if not cand: return None, None
+    i = min(cand, key=lambda i: abs(heure_pas[i] - 13))
+    v = float(cl[i])
+    return (None, None) if not np.isfinite(v) else (int(round(v * N)), heure_pas[i])
+
+
+def pas_midi(ip: list[int], heure_pas: list[int]):
+    cand = [i for i in ip if 10 <= heure_pas[i] <= 16]
+    return min(cand, key=lambda i: abs(heure_pas[i] - 13)) if cand else None
+
+
+def flux_midi(u, v, acc, ip, heure_pas, N):
+    """(direction d'où vient le flux en degrés, vitesse km/h, membres dans le
+    secteur) au pas le plus proche de 13 h ; (None, None, None) sinon."""
+    i = pas_midi(ip, heure_pas)
+    if i is None or not (np.isfinite(u[i]) and np.isfinite(v[i])): return None, None, None
+    d = (np.degrees(np.arctan2(-float(u[i]), -float(v[i]))) + 360.0) % 360.0
+    a = float(acc[i])
+    return int(round(d)) % 360, _r(float(np.hypot(u[i], v[i])) * MS_KMH, 0), (int(round(a * N)) if np.isfinite(a) else None)
+
+
 def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
     """Le calcul entier. Rend {"jours": [dates], "cellules": {clé: [[…CHAMPS]…]}}
     où clé = « lat,lon » du centre de cellule à 2 décimales. Un jour absent
@@ -154,6 +198,11 @@ def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
     jours = sorted(set(jour_pas))
     f = lambda k: tab[k].astype(np.float32)                                # (pas, cellule)
     T = f("t2m_moy")
+    nan = np.full_like(T, np.nan)
+    P, P10, P90, Psd = ((f(k) if k in tab else nan) for k in ("pmsl_moy", "pmsl_p10", "pmsl_p90", "pmsl_sd"))
+    CL = f("p_ciel_clair")
+    FU, FV, FA = ((f(k) if k in tab else nan) for k in ("flux500_u_moy", "flux500_v_moy", "flux500_accord"))
+    heure_pas = [v.astimezone(FUSEAU).hour for v in valid]
     V, Vsd, V10, V90 = f("vent10_moy"), f("vent10_sd"), f("vent10_p10"), f("vent10_p90")
     PP = f("p_pluie_1mm")
     out = {}
@@ -175,6 +224,10 @@ def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
                 desaccord_jour(Vsd[ip, ic], lj, seuils["vent10"]),
                 None if not np.isfinite(pmax) else int(round(pmax * N)),
                 n_pas, n_pas_pluie,
+                _r(_nanmean(P[ip, ic]), 0), _r(_nanmean(P10[ip, ic]), 0), _r(_nanmean(P90[ip, ic]), 0),
+                desaccord_jour(Psd[ip, ic], lj, seuils.get("pmsl") or {}),
+                *clair_midi(CL[:, ic], ip, heure_pas, N),
+                *flux_midi(FU[:, ic], FV[:, ic], FA[:, ic], ip, heure_pas, N),
             ])
         out[f"{la:.2f},{lo:.2f}"] = lignes
     return {"jours": jours, "cellules": out}
@@ -192,6 +245,9 @@ def document(entete: dict, tab: dict, seuils: dict, maintenant: datetime | None 
         "champs": list(CHAMPS),
         "unites": {"t": "°C", "v": "km/h", "desaccord": "0 accord, 1 intermédiaire, 2 désaccord (terciles de la dispersion, relatif)"},
         "t_def": "minimum et maximum de la MOYENNE d'ensemble aux pas du jour (1/7/13/19 h l'hiver) : extrêmes sous-échantillonnés",
+        "p_def": "pression réduite au niveau de la mer (hPa) : moyenne, p10, p90 = moyennes des pas du jour ; desaccord_p seulement si le banc l'a retenu",
+        "flux_def": "flux général à 500 hPa (vent géostrophique) au pas le plus proche de 13 h : direction d'où il vient (°), vitesse (km/h), membres à ± 45° de la direction moyenne",
+        "clair_def": "membres (sur N) avec nébulosité ≤ 25 % au pas le plus proche de 13 h ; réserve : METAR automatiques aveugles aux cirrus, gain faible",
         "v_def": "v_moy, v_p10, v_p90 : moyennes sur les pas du jour (v_p90 − v_p10 = largeur du désaccord) ; v_max : plus haut p90 d'un pas",
         "pluie_def": "maximum, sur les tranches de 6 h du jour, du nombre de membres avec ≥ 1 mm ; minorant du nombre de membres pluvieux sur la journée",
         "genere_le": (maintenant or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -208,8 +264,9 @@ def dernier_run_v1(sortie, maintenant: datetime, jours: int = 3):
     t = maintenant.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     t = t.replace(hour=12 if t.hour >= 12 else 0)
     for _ in range(2 * jours + 1):
-        b = sortie.lire(E.cle_objet(t))
-        if b: return t, b
+        for pre in (E.PREFIXE, "ensemble/aifs-ens/v1"):          # v2 (avec pression) d'abord
+            b = sortie.lire(E.cle_objet(t, pre))
+            if b: return t, b
         t -= timedelta(hours=12)
     return None, None
 
@@ -233,7 +290,7 @@ def main(argv=None) -> int:
             return 1
         print(f"run retenu : {init:%Y-%m-%d %H}z")
     entete, tab = E.lire_objet(octets)
-    if entete.get("schema") != "v1" or len(entete["cellules"]) < 500:
+    if entete.get("schema") not in ("v1", "v2") or len(entete["cellules"]) < 500:
         print(f"objet refusé : schéma {entete.get('schema')}, {len(entete['cellules'])} cellules (jeu allégé ?)", file=sys.stderr)
         return 1
     doc = document(entete, tab, charger_seuils())

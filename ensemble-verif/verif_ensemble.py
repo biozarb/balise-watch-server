@@ -69,7 +69,16 @@ RESEAUX = ["FR__ASOS", "CH__ASOS", "BE__ASOS", "LU__ASOS", "DE__ASOS",
            "IT__ASOS", "ES__ASOS", "AD__ASOS", "GB__ASOS", "NL__ASOS"]
 GEOJSON = "https://mesonet.agron.iastate.edu/geojson/network/{net}.geojson"
 ASOS = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
-CHAMPS = ["tmpf", "sknt", "skyc1", "skyc2", "skyc3"]
+CHAMPS = ["tmpf", "sknt", "skyc1", "skyc2", "skyc3", "alti"]
+#: Altimètre METAR (pouces de mercure) → QNH en hPa. ⚠️ Le QNH n'est pas
+#: tout à fait la pression réduite du modèle (réduction en atmosphère
+#: standard, pas à la température du jour) : l'écart est surtout un BIAIS
+#: par station, retiré comme les autres ; le reste ajoute du bruit, donc
+#: il DURCIT le test, il ne l'arrange pas.
+INHG_HPA = 33.8639
+#: Les variables jugées par le banc : (nom, colonne moyenne, colonne sd, colonne observée, unité).
+VARS_DISP = (("t2m", "t_moy", "t_sd", "t_obs", "°C"), ("vent10", "v_moy", "v_sd", "v_obs", "m/s"),
+             ("pmsl", "p_moy", "p_sd", "p_obs", "hPa"))
 CACHE = pathlib.Path("/tmp/ens-verif-cache")
 
 #: Tranches d'échéance (heures) : [min, max[ — « jour 0 » = 6 à 24 h, etc.
@@ -191,7 +200,7 @@ def seuils_desaccord(rows: list, rap: dict, periode: str) -> dict:
     out = {"periode": periode,
            "critere": {"n_min": N_MIN_PAIRES, "terciles_min": RATIO_TERCILES_MIN, "corr_min": CORR_MIN},
            "variables": {}}
-    for var, cs, cm, co in (("t2m", "t_sd", "t_moy", "t_obs"), ("vent10", "v_sd", "v_moy", "v_obs")):
+    for var, cm, cs, co, _u in VARS_DISP:
         out["variables"][var] = {}
         for lo, hi, nom in TRANCHES:
             m = rap["dispersion"][var].get(nom, {})
@@ -248,12 +257,14 @@ def metar_periode(stations: list[dict], d0: datetime, d1: datetime) -> dict:
     """{station: {ts[], t2m[], vent_ms[], couvert[], clair[]}} sur [d0, d1[,
     par tranches de 7 jours, cachées sur disque."""
     CACHE.mkdir(parents=True, exist_ok=True)
-    par: dict[str, dict] = {s["id"]: {"ts": [], "t2m": [], "vent_ms": [], "couvert": [], "clair": []} for s in stations}
+    par: dict[str, dict] = {s["id"]: {"ts": [], "t2m": [], "vent_ms": [], "couvert": [], "clair": [], "qnh": []} for s in stations}
     ids = [s["id"] for s in stations]
     j = d0
     while j < d1:
         fin = min(j + timedelta(days=7), d1)
-        f = CACHE / f"metar_{j:%Y%m%d}_{fin:%Y%m%d}_{len(ids)}.csv"
+        # Les champs demandés sont dans le nom : un cache sans `alti` (avant le
+        # 09/12) n'est jamais relu par le banc qui en a besoin.
+        f = CACHE / f"metar_{j:%Y%m%d}_{fin:%Y%m%d}_{len(ids)}_{'-'.join(CHAMPS)}.csv"
         if not f.exists():
             q = [("year1", j.year), ("month1", j.month), ("day1", j.day), ("year2", fin.year), ("month2", fin.month), ("day2", fin.day),
                  ("tz", "UTC"), ("format", "onlycomma"), ("latlon", "no"), ("missing", "empty"), ("trace", "0.0001"), ("report_type", "3")]
@@ -281,6 +292,8 @@ def metar_periode(stations: list[dict], d0: datetime, d1: datetime) -> dict:
                 d["ts"].append(ts); d["t2m"].append((tf - 32) * 5 / 9 if not np.isnan(tf) else np.nan)
                 d["vent_ms"].append(kt * 0.514444 if not np.isnan(kt) else np.nan)
                 d["couvert"].append(cv); d["clair"].append(cl)
+                al = fl(p[col["alti"]])
+                d["qnh"].append(al * INHG_HPA if not np.isnan(al) else np.nan)
         j = fin
     out = {}
     for sid, d in par.items():
@@ -322,13 +335,16 @@ def apparier(entete: dict, tab: dict, stations_par_cellule: dict, metar: dict) -
                              "t_moy": float(tab["t2m_moy"][k, i]), "t_sd": float(tab["t2m_sd"][k, i]), "t_obs": d["t2m"][j],
                              "v_moy": float(tab["vent10_moy"][k, i]), "v_sd": float(tab["vent10_sd"][k, i]), "v_obs": d["vent_ms"][j],
                              "p_couvert": float(tab["p_couvert"][k, i]), "p_clair": float(tab["p_ciel_clair"][k, i]),
+                             "p_moy": float(tab["pmsl_moy"][k, i]) if "pmsl_moy" in tab else np.nan,
+                             "p_sd": float(tab["pmsl_sd"][k, i]) if "pmsl_sd" in tab else np.nan,
+                             "p_obs": d["qnh"][j],
                              "o_couvert": d["couvert"][j], "o_clair": d["clair"][j]})
     return rows
 
 
 def rapport(rows: list[dict]) -> dict:
     out = {"n_paires": len(rows), "dispersion": {}, "fiabilite": {}}
-    for var, cm, cs, co in (("t2m", "t_moy", "t_sd", "t_obs"), ("vent10", "v_moy", "v_sd", "v_obs")):
+    for var, cm, cs, co, _u in VARS_DISP:
         out["dispersion"][var] = {}
         for _, _, nom in TRANCHES:
             r = [x for x in rows if x["tr"] == nom and np.isfinite(x[cm]) and np.isfinite(x[cs]) and np.isfinite(x[co])]
@@ -349,7 +365,7 @@ def rapport(rows: list[dict]) -> dict:
 def texte(rap: dict, periode: str) -> str:
     L = [f"# Vérification AIFS ENS — {periode}", "", f"{rap['n_paires']} paires (prévu, observé) toutes variables confondues.", "",
          "## Dispersion ↔ erreur (biais retiré par station × tranche)", ""]
-    for var, u in (("t2m", "°C"), ("vent10", "m/s")):
+    for var, _cm, _cs, _co, u in VARS_DISP:
         L += [f"### {var}", "", f"| tranche | n | RMSE ({u}) | dispersion ({u}) | rapport | terciles | corr. rang | verdict |", "|---|---|---|---|---|---|---|---|"]
         for _, _, nom in TRANCHES:
             m = rap["dispersion"][var][nom]

@@ -69,6 +69,13 @@ z = lambda v: np.full((P, C), v, dtype=np.float16)
 tab = {"t2m_moy": z(2.0), "t2m_sd": z(0.5), "t2m_p10": z(0.0), "t2m_p90": z(4.0),
        "vent10_moy": z(5.0), "vent10_sd": z(1.0), "vent10_p10": z(2.5), "vent10_p90": z(10.0), "p_pluie_1mm": z(0.0)}
 tab["t2m_moy"][1, 0] = -3.0; tab["t2m_moy"][2, 0] = 7.0                     # 7 h et 13 h le 07
+tab["p_ciel_clair"] = z(0.0); tab["p_ciel_clair"][2, 0] = 0.5                # 13 h le 07 : 26 membres (0,5 × 51 = 25,5 → 26)
+tab["p_ciel_clair"][1, 0] = 1.0                                              # 7 h : ignoré (pas le plus proche de 13 h)
+tab_v1 = {k: v.copy() for k, v in tab.items()}                               # objet v1 : sans pression
+for k, v in (("pmsl_moy", 1015.0), ("pmsl_sd", 0.3), ("pmsl_p10", 1013.0), ("pmsl_p90", 1017.0)):
+    tab[k] = np.full((P, C), v, dtype=np.float32)
+tab["pmsl_moy"][:, 1] = np.nan; tab["p_ciel_clair"][:, 1] = np.nan
+tab["flux500_u_moy"] = z(10.0); tab["flux500_v_moy"] = z(0.0); tab["flux500_accord"] = z(0.8)   # flux d'OUEST, 36 km/h
 tab["t2m_moy"][:, 1] = np.nan; tab["t2m_sd"][:, 1] = np.nan; tab["t2m_p10"][:, 1] = np.nan
 tab["t2m_p90"][:, 1] = np.nan; tab["vent10_moy"][:, 1] = np.nan; tab["vent10_sd"][:, 1] = np.nan
 tab["vent10_p90"][:, 1] = np.nan; tab["vent10_p10"][:, 1] = np.nan; tab["p_pluie_1mm"][:, 1] = np.nan          # cellule 1 : muette
@@ -100,6 +107,20 @@ verifie("fourchette vent = moyennes p10/p90 : 9 → 38", (c0[0][I["v_p10"]], c0[
 verifie("T mini / maxi du 07 = −3 / 7", (c0[0][I["t_min"]], c0[0][I["t_max"]]) == (-3.0, 7.0), c0[0])
 verifie("aucun désaccord de température publié", not any(k.startswith("desaccord_t") for k in T.CHAMPS))
 verifie("désaccord V du 07 : sd 1,0 > haut 0,7 → désaccord (2)", c0[0][I["desaccord_v"]] == 2, c0[0])
+
+# ── 7. Pression et ciel clair (09/12) ───────────────────────────────
+verifie("pression du 07 : 1015 hPa, fourchette 1013–1017", (c0[0][I["p_moy"]], c0[0][I["p_p10"]], c0[0][I["p_p90"]]) == (1015.0, 1013.0, 1017.0), c0[0])
+verifie("pas de coupures pmsl → désaccord pression null", c0[0][I["desaccord_p"]] is None)
+S2 = dict(SEUILS, pmsl={"J0-J1": {"de_h": 6, "a_h": 25, "bas": 0.5, "haut": 1.0}})
+d2 = T.document(entete, tab, S2)["cellules"]["45.25,6.75"]
+verifie("coupures pmsl : sd 0,3 < 0,5 → accord (0)", d2[0][I["desaccord_p"]] == 0, d2[0])
+verifie("ciel clair vers 13 h : 26 membres, pas de 13 h", (c0[0][I["clair_membres"]], c0[0][I["clair_heure"]]) == (26, 13), c0[0])
+verifie("le 09 (seul pas à 1 h) : ciel clair null, pas 0", c0[2][I["clair_membres"]] is None)
+verifie("cellule muette : pression et ciel clair null", c1[0][I["p_moy"]] is None and c1[0][I["clair_membres"]] is None)
+verifie("flux d'ouest à 13 h : 270°, 36 km/h, 41 membres", (c0[0][I["flux_dir"]], c0[0][I["flux_kmh"]], c0[0][I["flux_membres"]]) == (270, 36.0, 41), c0[0])
+verifie("le 09 (seul pas à 1 h) : flux null", c0[2][I["flux_dir"]] is None)
+v1 = T.document(entete, tab_v1, SEUILS)["cellules"]["45.25,6.75"]
+verifie("objet v1 (sans pression) : pression et flux null, le reste intact", v1[0][I["p_moy"]] is None and v1[0][I["flux_dir"]] is None and v1[0][I["t_max"]] == 7.0, v1[0])
 
 # ── 6. JSON strict ───────────────────────────────────────────────────
 try:

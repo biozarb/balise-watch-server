@@ -26,3 +26,11 @@ Dépendances : `pip install dynamical-catalog xarray numpy boto3` (Python ≥ 3.
 
 ## Rattrapage de l'historique (vérification)
 L'historique se rejoue : `--depuis 2025-07-02 --heures 0,12` ≈ 1 000 runs × ~82 s ≈ 23 h. À lancer par tranches (`workflow_dispatch`, `depuis`), du plus récent au plus ancien, jusqu'à ce que la vérification ait assez d'échantillons.
+
+## Schéma v2 (09/12/2026)
+Demandes de Yann pour la Tendance 15 jours. Les objets s'écrivent désormais sous `ensemble/aifs-ens/v2/` (v1 reste en place, jamais réécrit) :
+- **`pmsl_*`** : pression réduite au niveau de la mer, hPa, en **float32** (float16 ne garde que 0,5 hPa vers 1 000 hPa).
+- **`flux500_u_moy`, `flux500_v_moy`, `flux500_accord`** : flux général à 500 hPa, vent géostrophique calculé membre par membre depuis le géopotentiel (`geostrophe`), et part des membres à ± 45° de la direction moyenne. La lecture prend une maille de marge autour des cellules pour le gradient.
+- Objet complet ≈ 2,6 Mo (contre 2 Mo en v1).
+- Banc : `verif_ensemble.py` juge aussi la pression (QNH des METAR, champ `alti`). Le cache METAR porte la liste des champs dans son nom.
+- Jeu allégé de vérification : `ensemble/aifs-ens/v2-verif` (191 cellules, 00 z, mai → décembre 2026).

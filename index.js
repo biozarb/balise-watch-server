@@ -6051,7 +6051,7 @@ async function refreshTendance() {
     const r = await fetch(TENDANCE_URL);
     if (!r.ok) { console.warn(`⚠️ Tendance : HTTP ${r.status} (${tendanceDoc ? 'on garde le run ' + tendanceDoc.init : 'rien en mémoire'})`); return; }
     const doc = await r.json();
-    if (!doc || doc.schema !== 2 || !doc.cellules || !Array.isArray(doc.jours)) { console.warn('⚠️ Tendance : document refusé (schéma)'); return; }
+    if (!doc || ![2, 3].includes(doc.schema) || !doc.cellules || !Array.isArray(doc.jours)) { console.warn('⚠️ Tendance : document refusé (schéma)'); return; }
     if (tendanceDoc && Date.parse(doc.init) < Date.parse(tendanceDoc.init)) return; // jamais revenir en arrière
     tendanceDoc = doc;
     console.log(`📅 Tendance AIFS ENS : run ${doc.init}, ${Object.keys(doc.cellules).length} cellules, ${doc.jours.length} jours`);

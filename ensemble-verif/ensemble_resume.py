@@ -54,7 +54,14 @@ FICHIER_CELLULES = ICI / "data" / "cellules.json"
 
 #: Version du FORMAT des objets écrits. Elle est dans la clé : un nouveau
 #: format ne réécrit jamais l'ancien, il s'écrit à côté.
-SCHEMA = "v1"
+#: v1 (06/12/2026) : six grandeurs. v2 (09/12/2026, demandes Yann) : + la
+#: pression réduite au niveau de la mer (`pmsl`, hPa), pour la Tendance 15
+#: jours et le banc « accord des membres sur la pression » (QNH des METAR) ;
+#: + le FLUX GÉNÉRAL à 500 hPa (vent géostrophique tiré du géopotentiel,
+#: membre par membre) : composantes moyennes et part des membres dans le
+#: même secteur (± 45° autour de la direction moyenne).
+#: Les objets v1 restent en place, jamais réécrits.
+SCHEMA = "v2"
 DATASET = "ecmwf-aifs-ens-forecast"
 ATTRIBUTION = ("ECMWF AIFS ENS forecast data processed by dynamical.org from "
                "ECMWF Open Data (CC BY 4.0, ECMWF Terms of Use)")
@@ -79,6 +86,7 @@ GRANDEURS = (
     ("vent100", "m/s"),
     ("t2m", "°C"),
     ("t850", "°C"),
+    ("pmsl", "hPa"),
 )
 STATS = ("moy", "sd", "p10", "p50", "p90")
 #: Probabilités, calculées sur les 51 membres, par cellule et par pas.
@@ -95,7 +103,16 @@ VARIABLES_SOURCE = (
     "precipitation_surface", "total_cloud_cover_atmosphere",
     "wind_u_10m", "wind_v_10m", "wind_u_100m", "wind_v_100m",
     "temperature_2m", "temperature_850hpa",
+    "pressure_reduced_to_mean_sea_level",
+    "geopotential_height_500hpa",
 )
+#: Sources lues mais non résumées telles quelles (elles servent à un calcul).
+SOURCES_DERIVEES = ("geopotential_height_500hpa",)
+#: Flux à 500 hPa : demi-largeur du secteur « même direction » (degrés).
+SECTEUR_FLUX_DEG = 45.0
+OMEGA = 7.2921e-5
+G0 = 9.80665
+RAYON_TERRE_M = 6.371e6
 
 # ──────────────────────────────────────────────────────────────────────
 #  Les cellules
@@ -199,6 +216,36 @@ def part(champ: np.ndarray, test) -> np.ndarray:
     return r
 
 
+def geostrophe(z: np.ndarray, lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Vent géostrophique (u vers l'est, v vers le nord, m/s) d'un champ de
+    géopotentiel `z` (m) de forme (…, lat, lon), sur une grille régulière en
+    degrés (latitudes croissantes OU décroissantes : `np.gradient` suit les
+    coordonnées). u = −(g/f) ∂Z/∂y, v = (g/f) ∂Z/∂x. C'est le FLUX GÉNÉRAL
+    de l'altitude, pas le vent au déco : ni relief, ni brise, ni frottement."""
+    phi = np.deg2rad(lats)
+    f = 2 * OMEGA * np.sin(phi)[:, None]                                       # (lat, 1)
+    dzdlat = np.gradient(z, np.deg2rad(lats), axis=-2)
+    dzdlon = np.gradient(z, np.deg2rad(lons), axis=-1)
+    dzdy = dzdlat / RAYON_TERRE_M
+    dzdx = dzdlon / (RAYON_TERRE_M * np.cos(phi)[:, None])
+    return -(G0 / f) * dzdy, (G0 / f) * dzdx
+
+
+def accord_direction(u: np.ndarray, v: np.ndarray, u_moy: np.ndarray, v_moy: np.ndarray) -> np.ndarray:
+    """Part des membres (axe 0) dont la direction est à ± SECTEUR_FLUX_DEG de
+    celle du vecteur moyen. Un membre NaN sort du dénominateur ; tous NaN →
+    NaN ; vecteur moyen nul → NaN (pas de direction moyenne à partager)."""
+    ang = np.arctan2(v, u); ang_m = np.arctan2(v_moy, u_moy)
+    ecart = np.abs((ang - ang_m[None] + np.pi) % (2 * np.pi) - np.pi)
+    valide = np.isfinite(ang)
+    n = valide.sum(axis=0).astype(np.float64)
+    ok = ((ecart <= np.deg2rad(SECTEUR_FLUX_DEG)) & valide).sum(axis=0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r = ok / n
+    r[(n == 0) | ~np.isfinite(ang_m) | (np.hypot(u_moy, v_moy) == 0)] = np.nan
+    return r
+
+
 def construire_resume(brut: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     """`brut` : les huit variables source, chacune (membre, pas, cellule).
     Rend les tableaux de l'objet : `{grandeur}_{stat}` et `{proba}`."""
@@ -210,11 +257,22 @@ def construire_resume(brut: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         "vent100": vitesse(brut["wind_u_100m"], brut["wind_v_100m"]),
         "t2m": brut["temperature_2m"],
         "t850": brut["temperature_850hpa"],
+        "pmsl": brut["pressure_reduced_to_mean_sea_level"] / 100.0,       # Pa → hPa
     }
     out: dict[str, np.ndarray] = {}
     for nom, _u in GRANDEURS:
+        # ⚠️ float16 ne garde que 0,5 hPa de résolution vers 1 000 hPa : la
+        # pression est écrite en float32 (seule exception, ~+0,5 Mo par objet).
+        typ = np.float32 if nom == "pmsl" else np.float16
         for stat, arr in resumer(champs[nom]).items():
-            out[f"{nom}_{stat}"] = arr.astype(np.float16)
+            out[f"{nom}_{stat}"] = arr.astype(typ)
+    if "flux500_u" in brut:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            um, vm = np.nanmean(brut["flux500_u"], axis=0), np.nanmean(brut["flux500_v"], axis=0)
+        out["flux500_u_moy"] = um.astype(np.float16)
+        out["flux500_v_moy"] = vm.astype(np.float16)
+        out["flux500_accord"] = accord_direction(brut["flux500_u"], brut["flux500_v"], um, vm).astype(np.float16)
     out["p_pluie_1mm"] = part(precip, lambda x: x >= SEUIL_PLUIE_MM).astype(np.float16)
     out["p_ciel_clair"] = part(champs["nuages"], lambda x: x <= SEUIL_CLAIR).astype(np.float16)
     out["p_couvert"] = part(champs["nuages"], lambda x: x >= SEUIL_COUVERT).astype(np.float16)
@@ -235,6 +293,7 @@ def serialiser(init: datetime, leads_h: list[int], cellules: list[tuple[float, f
         "stats": list(STATS),
         "probas": [{"nom": n, "def": d} for n, d in PROBAS],
         "precip_note": "mm sur les 6 h qui PRÉCÈDENT l'échéance ; NaN à 0 h",
+        "flux500_note": "vent géostrophique à 500 hPa (m/s) tiré du géopotentiel, membre par membre : u/v moyens ; flux500_accord = part des membres à ± 45° de la direction moyenne",
         "ecrit_le": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     buf = io.BytesIO()
@@ -317,10 +376,13 @@ def lire_brut(ds, init: datetime, cellules: list[tuple[float, float]]) -> tuple[
     tranche se prend du haut vers le bas."""
     la = [c[0] for c in cellules]; lo = [c[1] for c in cellules]
     lat_desc = float(ds.latitude.values[0]) > float(ds.latitude.values[-1])
-    lat_sl = slice(max(la), min(la)) if lat_desc else slice(min(la), max(la))
+    # Marge d'une maille autour des cellules : le gradient du géopotentiel
+    # (flux à 500 hPa) a besoin de voisins, même pour une cellule isolée.
+    m = PAS_DEG
+    lat_sl = slice(max(la) + m, min(la) - m) if lat_desc else slice(min(la) - m, max(la) + m)
     sub = ds[list(VARIABLES_SOURCE)].sel(
         init_time=np.datetime64(init.astimezone(timezone.utc).replace(tzinfo=None)),
-        latitude=lat_sl, longitude=slice(min(lo), max(lo)))
+        latitude=lat_sl, longitude=slice(min(lo) - m, max(lo) + m))
     # ⚠️ Mesuré le 06/12 : le chargement SÉQUENTIEL des huit variables prend
     # ~3 min par run (la lecture est de la latence réseau, pas du calcul).
     # Une variable par fil : les lectures zarr sont indépendantes.
@@ -334,6 +396,11 @@ def lire_brut(ds, init: datetime, cellules: list[tuple[float, float]]) -> tuple[
     brut = {}
     for v in VARIABLES_SOURCE:
         a = sub[v].transpose("ensemble_member", "lead_time", "latitude", "longitude").values   # (m, pas, lat, lon)
+        if v == "geopotential_height_500hpa":
+            ug, vg = geostrophe(a.astype(np.float64), sub.latitude.values.astype(np.float64), sub.longitude.values.astype(np.float64))
+            brut["flux500_u"] = ug[:, :, ilat, ilon].astype(np.float32)
+            brut["flux500_v"] = vg[:, :, ilat, ilon].astype(np.float32)
+            continue
         brut[v] = a[:, :, ilat, ilon].astype(np.float32)                                       # (m, pas, cellule)
     return leads_h, brut
 

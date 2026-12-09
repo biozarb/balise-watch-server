@@ -28,7 +28,7 @@ check('cellule de 45,125 → 45,00 (et non 45,25)', T.cleCellule(45.125, 6.74) =
 check('Aussois 45,226 / 6,741 → 45.25,6.75', T.cleCellule(45.226, 6.741) === '45.25,6.75');
 
 // Document synthétique
-const champs = ['t_min', 't_max', 'v_moy', 'v_p10', 'v_p90', 'v_max', 'desaccord_v', 'pluie_membres_max', 'n_pas', 'n_pas_pluie'];
+const champs = ['t_min', 't_max', 'v_moy', 'v_p10', 'v_p90', 'v_max', 'desaccord_v', 'pluie_membres_max', 'n_pas', 'n_pas_pluie', 'p_moy', 'p_p10', 'p_p90', 'desaccord_p', 'clair_membres', 'clair_heure', 'flux_dir', 'flux_kmh', 'flux_membres'];
 const doc = {
   source: 'AIFS ENS, ECMWF', membres: 51, attribution: 'test', init: '2026-12-07T00:00:00Z',
   emprise: { lat_min: 41, lat_max: 48.5, lon_min: -2.5, lon_max: 15.5 }, champs,
@@ -36,7 +36,7 @@ const doc = {
   cellules: {
     '45.25,6.75': [
       [1, 0, 2, 5, 9, 0, 0, 0, 4, 4],
-      [-8.6, -2.6, 1, 1, 2, 4, 0, 0, 4, 4],
+      [-8.6, -2.6, 1, 1, 2, 4, 0, 0, 4, 4, 1026, 1025, 1027, null, 15, 13, 320, 72, 51],
       [null, null, null, null, null, null, null, null, 2, 0],
       [-3, -3, 6, 1, 12, 12, 1, null, 1, 0],
     ],
@@ -75,6 +75,14 @@ check('mini / maxi rendus', r.body.jours[0].t.min === -8.6 && r.body.jours[0].t.
 check('aucun désaccord de température rendu', !('desaccord' in r.body.jours[0]) && !('desaccord' in r.body.jours[0].t));
 check('vrai zéro de pluie reste 0', r.body.jours[0].pluie.membresMax === 0);
 check('aucun mot « confiance »', !JSON.stringify(r.body).toLowerCase().includes('confiance'));
+
+// Schéma 3 (09/12)
+r = T.reponseTendance(doc, 45.226, 6.741, midi);
+const j0 = r.body.jours[0];
+check('pression rendue', j0.pression.moy === 1026 && j0.pression.p10 === 1025 && j0.pression.desaccord === null);
+check('ciel clair rendu (15/51 à 13 h)', j0.cielClair.membres === 15 && j0.cielClair.sur === 51 && j0.cielClair.heure === 13);
+check('flux rendu (de 320°, 72 km/h, 51 membres)', j0.flux.dir === 320 && j0.flux.kmh === 72 && j0.flux.membres === 51);
+check('ligne courte (ancien schéma) : champs absents → null, pas 0', r.body.jours[1].pression.moy === null && r.body.jours[1].flux.dir === null);
 
 // Run trop ancien
 r = T.reponseTendance(doc, 45.226, 6.741, new Date('2026-12-20T12:00:00Z'));
