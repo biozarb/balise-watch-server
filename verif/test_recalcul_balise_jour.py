@@ -250,6 +250,67 @@ def test_appariement():
     check("… et n'introduit aucune erreur", err, 0.0)
 
 
+def test_lignes_soeurs():
+    print("\n── ⛔ une case portée par PLUSIEURS lignes (AGRUME, L20/L22a) ──")
+    # Le cas réel du 09/12/2026 : chaque fichier `fcstagrume` porte, pour
+    # une balise et un modèle, la ligne d'origine (heures 0-24) et ses
+    # sœurs (heures 24-47, `None` ailleurs). Le script tirait UNE ligne
+    # et interrogeait la base par CASE : 4 à 8 faux écarts par nuit.
+    obs = _releves(range(24), 12.0)
+    veille = JOUR_MS - 86_400_000
+
+    # ── fichier de la VEILLE (classe +24 h) ──
+    origine = _prevision([12.0] * 25, t0_ms=veille)
+    soeur = _prevision([None] * 24 + [15.0] * 24, t0_ms=veille)
+    err, n = R.recalculer(origine, obs, JOUR_MS)
+    check("la ligne d'origine lue la veille ne touche la journée que par "
+          "00:00 — 1 heure", n, 1)
+    check("MUTATION 7 — lue SEULE, elle rend None : c'est le faux écart "
+          "« ici None, la base porte une ligne »", err, None)
+    notables, n_max = R.recalculer_case([origine, soeur], obs, JOUR_MS)
+    check("⭐ la CASE, elle, est notée par sa sœur : 3,0 km/h sur 24 h",
+          notables, [(3.0, 24)])
+    check("… et l'ordre des lignes dans l'archive n'y change rien",
+          R.recalculer_case([soeur, origine], obs, JOUR_MS)[0], [(3.0, 24)])
+
+    # ── fichier du JOUR MÊME (classe +6 h) ──
+    origine0 = _prevision([12.0] * 25)
+    soeur0 = _prevision([None] * 24 + [15.0] * 24)
+    err, n = R.recalculer(soeur0, obs, JOUR_MS)
+    check("la sœur lue le jour même n'a AUCUNE heure dans la journée", n, 0)
+    notables, _ = R.recalculer_case([origine0, soeur0], obs, JOUR_MS)
+    check("⭐ la case +6 h est notée par la ligne d'origine : 0,0 sur 24 h",
+          [(round(e, 9), n) for e, n in notables], [(0.0, 24)])
+
+    # ⛔ Les heures de deux lignes ne s'additionnent pas.
+    cinq = _prevision([None] * 24 + [15.0] * 5 + [None] * 19, t0_ms=veille)
+    notables, n_max = R.recalculer_case([origine, cinq], obs, JOUR_MS)
+    check("⛔ 1 heure + 5 heures ne font PAS 6 : la case reste muette",
+          notables, [])
+    check("… et on rend le plus grand compte d'heures, pas leur somme",
+          n_max, 5)
+
+    # Deux lignes notables : les deux sont rendues, rien n'est choisi ici.
+    notables, _ = R.recalculer_case([origine0, _prevision([18.0] * 24)],
+                                    obs, JOUR_MS)
+    check("deux lignes à 6 heures ou plus : les DEUX valeurs sortent",
+          [(round(e, 9), n) for e, n in notables], [(0.0, 24), (6.0, 24)])
+
+    # ── le regroupement qui nourrit le tirage ──
+    def ligne(station, modele, flux="fcstagrume", classe=24):
+        return {"_flux": flux, "_lead_h": classe, "source": "pioupiou",
+                "station_id": station, "model": modele}
+    previsions = [ligne("1", "agrume"), ligne("1", "agrume"),
+                  ligne("1", "agrume_pi"), ligne("1", "agrume"),
+                  ligne("1", "agrume", classe=6), ligne("9", "agrume")]
+    cases = R.regrouper(previsions, {"pioupiou:1": []})
+    check("trois lignes d'une même case ne font qu'UN candidat au tirage",
+          [(c["model"], c["lead_h"], len(c["_lignes"])) for c in cases],
+          [("agrume", 24, 3), ("agrume_pi", 24, 1), ("agrume", 6, 1)])
+    check("une balise sans observation n'entre pas dans le tirage",
+          any(c["station_id"] == "9" for c in cases), False)
+
+
 def test_ecart_detectable():
     print("\n── un écart réel est-il vu ? ──")
     # Prévision décalée de 6 km/h en force : err_vec_med = 6.
@@ -358,7 +419,7 @@ def main() -> int:
         return 1
     for fn in (test_erreur_horaire,
                test_moyenne_des_releves, test_appariement,
-               test_ecart_detectable, test_tirage_stratifie,
+               test_lignes_soeurs, test_ecart_detectable, test_tirage_stratifie,
                test_cles_darchive):
         fn()
     print(f"\n{OK} assertions vertes, {KO} rouges.")

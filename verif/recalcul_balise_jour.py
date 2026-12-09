@@ -37,6 +37,20 @@
 #  6. `err_vec_med` est la MÉDIANE des erreurs horaires (valeur absolue),
 #     et la journée n'est notée que si elle compte au moins 6 heures
 #     appariées.
+#  7. (09/12/2026) UNE MÊME CASE — balise, modèle, classe d'échéance —
+#     PEUT ÊTRE PORTÉE PAR PLUSIEURS LIGNES D'ARCHIVE. C'est le cas
+#     d'AGRUME depuis les lots L20 et L22a : chaque fichier `fcstagrume`
+#     porte, pour une balise et un modèle, la ligne d'origine (heures
+#     0-24) ET ses lignes sœurs (heures 24-47 lues dans `arome_r2`,
+#     heures ≥ 48 lues dans `ecmwf_ifs025`). Chaque ligne se recalcule
+#     SEULE (points 2 à 6) ; une ligne sous 6 heures se tait. La case
+#     n'est muette que si TOUTES ses lignes le sont.
+#     ⛔ Jusqu'au 09/12, ce script tirait une LIGNE et interrogeait la
+#     base par CASE : la ligne d'origine lue la veille (1 heure dans la
+#     journée) ou une sœur lue le jour même (0 heure) rendait « ici
+#     None, la base porte une ligne » — 4 à 8 faux écarts par nuit, tous
+#     `fcstagrume`, jamais deux fois les mêmes balises. La base avait
+#     raison : sa ligne venait de l'AUTRE ligne de la même case.
 #
 #  ⓘ Les quatre constantes de cette définition — ±20 min, 5 km/h,
 #  6 heures, les trois classes d'échéance — sont REDÉCLARÉES ici, sous
@@ -315,6 +329,49 @@ def recalculer(ligne_prevision: dict, releves_obs, debut_jour_ms: int):
     return mediane([abs(e) for e in erreurs]), len(erreurs)
 
 
+def regrouper(previsions, observations) -> list[dict]:
+    """Point 7 : UNE entrée par CASE (flux, balise, modèle, classe), qui
+    porte TOUTES ses lignes d'archive dans `_lignes`.
+
+    C'est la case qu'on tire au sort et qu'on compare à la base, parce
+    que c'est par case que la base répond. L'ordre est celui de
+    l'archive, donc stable d'un run à l'autre.
+    """
+    cases: dict[tuple, dict] = {}
+    for r in previsions:
+        if f"{r['source']}:{r['station_id']}" not in observations:
+            continue
+        cle = (r["_flux"], r["source"], r["station_id"], r["model"],
+               r["_lead_h"])
+        case = cases.get(cle)
+        if case is None:
+            case = cases[cle] = {
+                "flux": r["_flux"], "source": r["source"],
+                "station_id": r["station_id"], "model": r["model"],
+                "lead_h": r["_lead_h"], "_lignes": []}
+        case["_lignes"].append(r)
+    return list(cases.values())
+
+
+def recalculer_case(lignes, releves_obs, debut_jour_ms: int):
+    """Point 7 : chaque ligne de la case, recalculée SEULE.
+
+    Rend `(notables, n_max)` : `notables` est la liste des
+    `(err_vec_med, n_heures)` des lignes qui atteignent 6 heures ;
+    `n_max` le plus grand nombre d'heures appariées, toutes lignes
+    confondues (ce qu'on écrit quand la case est muette).
+    ⛔ Les heures de deux lignes ne s'additionnent JAMAIS : une ligne
+    d'origine à 1 heure et une sœur à 5 font une case muette, pas 6.
+    """
+    notables, n_max = [], 0
+    for ligne in lignes:
+        err, n = recalculer(ligne, releves_obs, debut_jour_ms)
+        n_max = max(n_max, n)
+        if err is not None:
+            notables.append((err, n))
+    return notables, n_max
+
+
 # ══════════════════════════════════════════════════════════════════════
 #  3. LE TIRAGE — stratifié, reproductible
 # ══════════════════════════════════════════════════════════════════════
@@ -501,13 +558,8 @@ def main() -> int:
               "recalculer. Ce n'est PAS un écart.", file=sys.stderr)
         return 0
 
-    candidats = [
-        {"flux": r["_flux"], "source": r["source"],
-         "station_id": r["station_id"], "model": r["model"],
-         "lead_h": r["_lead_h"], "_ligne": r}
-        for r in previsions
-        if f"{r['source']}:{r['station_id']}" in observations
-    ]
+    # Point 7 : on tire des CASES, pas des lignes.
+    candidats = regrouper(previsions, observations)
     if not candidats:
         print("  ⚠️ aucune balise n'a À LA FOIS une prévision et des "
               "observations — rien à recalculer.", file=sys.stderr)
@@ -530,12 +582,20 @@ def main() -> int:
 def _comparer(choisis, observations, debut_jour_ms, jour_txt, url, cle,
               sans_base: bool) -> int:
     """Recalcule, compare, journalise. ⛔ Rend TOUJOURS 0 : non bloquant."""
-    ecarts, compares, muets, injoignables = [], 0, 0, 0
+    ecarts, compares, muets, injoignables, multiples = [], 0, 0, 0, 0
     for c in choisis:
         unite = f"{c['source']}:{c['station_id']}"
-        mien, n_heures = recalculer(c["_ligne"], observations[unite],
-                                    debut_jour_ms)
+        notables, n_heures = recalculer_case(c["_lignes"], observations[unite],
+                                             debut_jour_ms)
         etiquette = (f"{c['flux']}/{unite} {c['model']} +{c['lead_h']}h")
+        mien = None
+        if notables:
+            mien, n_heures = notables[0]
+        if len(notables) > 1:
+            # Deux lignes de la même case atteignent 6 heures : la base
+            # n'en porte qu'une. On le COMPTE, et on compare plus bas à
+            # la plus proche — un désaccord avec toutes reste un écart.
+            multiples += 1
         if mien is None:
             # Moins de 6 heures appariées : la définition dit que la
             # journée n'est pas notée. La base ne devrait rien porter
@@ -556,7 +616,10 @@ def _comparer(choisis, observations, debut_jour_ms, jour_txt, url, cle,
                                f"mais la base porte une ligne"))
             continue
         if sans_base:
-            print(f"    ⓘ {etiquette} : {mien:.4f} km/h sur {n_heures} h")
+            print(f"    ⓘ {etiquette} : "
+                  + " | ".join(f"{e:.4f} km/h sur {n} h" for e, n in notables)
+                  + (f"   [{len(c['_lignes'])} lignes d'archive]"
+                     if len(c["_lignes"]) > 1 else ""))
             continue
         try:
             sien = lire_base(url, cle, jour_txt, c)
@@ -575,6 +638,7 @@ def _comparer(choisis, observations, debut_jour_ms, jour_txt, url, cle,
         if ref is None:
             ecarts.append((etiquette, mien, None, "`err_vec_med` nul en base"))
             continue
+        mien, n_heures = min(notables, key=lambda x: abs(x[0] - float(ref)))
         delta = abs(mien - float(ref))
         if delta > ECART_MAX_KMH:
             ecarts.append((etiquette, mien, float(ref),
@@ -583,7 +647,9 @@ def _comparer(choisis, observations, debut_jour_ms, jour_txt, url, cle,
 
     print(f"  {compares} balise-jours comparés, {muets} sous le seuil de "
           f"{HEURES_MIN} h"
-          + (f", {injoignables} base injoignable" if injoignables else ""))
+          + (f", {injoignables} base injoignable" if injoignables else "")
+          + (f", {multiples} case(s) à PLUSIEURS lignes notables"
+             if multiples else ""))
     if not ecarts:
         print(f"  ✅ aucun écart au-dessus de {ECART_MAX_KMH} km/h.")
         return 0

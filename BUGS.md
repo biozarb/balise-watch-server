@@ -2998,6 +2998,33 @@ voit pas : 1 ulp d'écart suffit à changer de branche.
 séquentiel. Le banc de parité TS compare à 9 décimales, donc il ne voit
 pas la différence.
 
+## Recalcul indépendant : 4 à 8 faux écarts par nuit, tous `fcstagrume` (09/12/2026)
+
+**Symptôme** : depuis le lot L20 (04/09), le contrôle n°2 crie chaque
+nuit « ici None, base X : 0 ou 1 h appariées ici (< 6) mais la base
+porte une ligne », toujours sur `fcstagrume`, jamais deux fois sur les
+mêmes balises.
+**Cause** : la faute était dans le CONTRÔLE, pas dans la notation. Un
+fichier `fcstagrume` porte, par balise et par modèle, TROIS lignes : la
+ligne d'origine (heures 0-24) et ses sœurs +24 h et +48 h (`None` hors
+de leur fenêtre). `recalcul_balise_jour.py` tirait une LIGNE et
+interrogeait la base par CASE (balise, modèle, échéance). Ligne
+d'origine lue la veille : 1 heure. Sœur lue le jour même : 0 heure. La
+base, elle, portait la ligne issue de l'AUTRE ligne de la même case.
+**Fix** : point 7 de la définition. `regrouper` fait un candidat par
+case, `recalculer_case` recalcule chaque ligne seule (les heures de deux
+lignes ne s'additionnent jamais) et la case n'est muette que si toutes
+ses lignes le sont. Banc `test_lignes_soeurs` (11 assertions).
+**Vérifié sur la production, en lecture seule** : les 4 écarts de la
+nuit du 08/12 retombent sur la base à 4 décimales (20, 20, 20 et 23 h) ;
+200 cases tirées sur le 08/12 puis sur le 05/12 : 0 écart.
+**Leçon** : un contrôle qui tire une unité et compare une autre unité
+crie pour rien. Trois mois de faux écarts quotidiens ont appris à ne
+plus lire cette ligne du journal.
+**Reste** : le tirage se fait maintenant par case, donc les tailles de
+strates `fcstagrume` du journal sont divisées par trois, et un tirage
+d'avant le 09/12 ne se rejoue plus à l'identique.
+
 ## Voir aussi
 
 - `agrume-implementation-tah-15-08.md` (projet Claude « balise watch ») —
