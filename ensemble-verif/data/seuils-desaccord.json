@@ -328,5 +328,13 @@
     }
    }
   }
+ },
+ "fiabilite_pmsl": {
+  "bas": 1.5,
+  "haut": 4.0,
+  "unite": "hPa (écart-type des membres, moyenne des pas du jour)",
+  "niveaux": "0 bonne (< bas), 1 moyenne, 2 faible (> haut)",
+  "verif": "banc v2-verif 01/05→08/12/2026, toutes échéances : corrélation de rang écart↔|erreur| 0,59 ; erreur médiane (biais retiré par station) 0,64 / 1,78 / 3,67 hPa et p90 1,8 / 4,8 / 9,8 hPa dans les trois classes ; part 32 / 42 / 26 %. ABSOLU, pas relatif à l'échéance (décision Yann 09/12 : lisible par un pilote).",
+  "decide_le": "2026-12-09"
  }
 }

@@ -51,6 +51,14 @@
 #     dispersion des membres, pas une confiance ; non vérifiable (pas
 #     d'observation en altitude dans le banc).
 #
+#  FIABILITÉ DU JOUR (09/12, décision Yann après retour de réunion : « les
+#  pilotes ne comprennent pas l'accord des membres ») : niveau ABSOLU tiré
+#  de l'écart-type des membres sur la pression (moyenne des pas du jour),
+#  bornes `fiabilite_pmsl` de seuils-desaccord.json (1,5 / 4 hPa). Vérifié :
+#  corrélation de rang 0,59 avec l'erreur réelle (QNH). Absolu, donc les
+#  jours lointains sortent souvent « faible », ce qui est vrai. Le niveau
+#  RELATIF (`desaccord_p`) reste calculé mais n'est plus affiché.
+#
 #  LE JOUR. Un pas d'échéance (00/06/12/18 UTC) appartient au jour civil de
 #  Paris de son instant de validité (01/07/13/19 h l'hiver, 02/08/14/20 h
 #  l'été). La pluie, elle, est le cumul des 6 h QUI PRÉCÈDENT l'échéance :
@@ -89,13 +97,13 @@ FICHIER_SEUILS = ICI / "data" / "seuils-desaccord.json"
 FUSEAU = ZoneInfo("Europe/Paris")
 #: Clé PUBLIQUE (seau des grilles, lu par le serveur via r2.dev).
 CLE_PUBLIQUE = "ensemble/tendance/latest.json"
-SCHEMA_TENDANCE = 3
+SCHEMA_TENDANCE = 4
 SOURCE = "AIFS ENS, ECMWF"
 #: Ordre des valeurs d'un jour dans le JSON (une liste par jour, compacte).
 CHAMPS = ("t_min", "t_max", "v_moy", "v_p10", "v_p90", "v_max", "desaccord_v",
           "pluie_membres_max", "n_pas", "n_pas_pluie",
           "p_moy", "p_p10", "p_p90", "desaccord_p", "clair_membres", "clair_heure",
-          "flux_dir", "flux_kmh", "flux_membres")
+          "flux_dir", "flux_kmh", "flux_membres", "fiab")
 MS_KMH = 3.6
 
 # ──────────────────────────────────────────────────────────────────────
@@ -181,6 +189,14 @@ def clair_midi(cl: np.ndarray, ip: list[int], heure_pas: list[int], N: int):
     return (None, None) if not np.isfinite(v) else (int(round(v * N)), heure_pas[i])
 
 
+def fiabilite_jour(sd: np.ndarray, bornes):
+    """0 bonne / 1 moyenne / 2 faible selon l'écart-type MOYEN des membres
+    sur la pression ce jour-là (hPa) ; None sans bornes ou sans valeur."""
+    if not bornes: return None
+    m = _nanmean(sd)
+    return niveau(m, float(bornes["bas"]), float(bornes["haut"]))
+
+
 def pas_midi(ip: list[int], heure_pas: list[int]):
     cand = [i for i in ip if 10 <= heure_pas[i] <= 16]
     return min(cand, key=lambda i: abs(heure_pas[i] - 13)) if cand else None
@@ -219,6 +235,7 @@ def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
     V, Vsd, V10, V90 = f("vent10_moy"), f("vent10_sd"), f("vent10_p10"), f("vent10_p90")
     PP = f("p_pluie_1mm")
     seuils_jour = {j: seuils_du_mois(seuils, int(j[5:7])) for j in jours}
+    fiab = seuils.get("fiabilite_pmsl") if isinstance(seuils, dict) else None
     out = {}
     for ic, (la, lo) in enumerate(entete["cellules"]):
         lignes = []
@@ -242,6 +259,7 @@ def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
                 desaccord_jour(Psd[ip, ic], lj, seuils_jour[j].get("pmsl") or {}),
                 *clair_midi(CL[:, ic], ip, heure_pas, N),
                 *flux_midi(FU[:, ic], FV[:, ic], FA[:, ic], ip, heure_pas, N),
+                fiabilite_jour(Psd[ip, ic], fiab),
             ])
         out[f"{la:.2f},{lo:.2f}"] = lignes
     return {"jours": jours, "cellules": out}
@@ -261,6 +279,7 @@ def document(entete: dict, tab: dict, seuils: dict, maintenant: datetime | None 
         "t_def": "minimum et maximum de la MOYENNE d'ensemble aux pas du jour (1/7/13/19 h l'hiver) : extrêmes sous-échantillonnés",
         "p_def": "pression réduite au niveau de la mer (hPa) : moyenne, p10, p90 = moyennes des pas du jour ; desaccord_p seulement si le banc l'a retenu",
         "flux_def": "flux général à 500 hPa (vent géostrophique) au pas le plus proche de 13 h : direction d'où il vient (°), vitesse (km/h), membres à ± 45° de la direction moyenne",
+        "fiab_def": "fiabilité du jour, ABSOLUE : 0 bonne / 1 moyenne / 2 faible selon l'écart-type moyen des membres sur la pression (bornes fiabilite_pmsl) ; vérifiée contre le QNH des METAR",
         "clair_def": "membres (sur N) avec nébulosité ≤ 25 % au pas le plus proche de 13 h ; réserve : METAR automatiques aveugles aux cirrus, gain faible",
         "v_def": "v_moy, v_p10, v_p90 : moyennes sur les pas du jour (v_p90 − v_p10 = largeur du désaccord) ; v_max : plus haut p90 d'un pas",
         "pluie_def": "maximum, sur les tranches de 6 h du jour, du nombre de membres avec ≥ 1 mm ; minorant du nombre de membres pluvieux sur la journée",

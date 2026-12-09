@@ -74,7 +74,7 @@ tab["p_ciel_clair"][1, 0] = 1.0                                              # 7
 tab_v1 = {k: v.copy() for k, v in tab.items()}                               # objet v1 : sans pression
 for k, v in (("pmsl_moy", 1015.0), ("pmsl_sd", 0.3), ("pmsl_p10", 1013.0), ("pmsl_p90", 1017.0)):
     tab[k] = np.full((P, C), v, dtype=np.float32)
-tab["pmsl_moy"][:, 1] = np.nan; tab["p_ciel_clair"][:, 1] = np.nan
+tab["pmsl_moy"][:, 1] = np.nan; tab["pmsl_sd"][:, 1] = np.nan; tab["p_ciel_clair"][:, 1] = np.nan
 tab["flux500_u_moy"] = z(10.0); tab["flux500_v_moy"] = z(0.0); tab["flux500_accord"] = z(0.8)   # flux d'OUEST, 36 km/h
 tab["t2m_moy"][:, 1] = np.nan; tab["t2m_sd"][:, 1] = np.nan; tab["t2m_p10"][:, 1] = np.nan
 tab["t2m_p90"][:, 1] = np.nan; tab["vent10_moy"][:, 1] = np.nan; tab["vent10_sd"][:, 1] = np.nan
@@ -131,6 +131,15 @@ verifie("ancien format à plat accepté", T.seuils_du_mois({"variables": SEUILS}
 ds = T.document(entete, tab, SAIS)["cellules"]["45.25,6.75"]
 verifie("07/12 : sd 0,3 avec coupures froides → accord (0)", ds[0][I["desaccord_p"]] == 0, ds[0])
 verifie("même jour avec coupures d'été (0,1/0,2) → désaccord (2)", T.desaccord_jour(np.array([0.3]), [6], T.seuils_du_mois(SAIS, 7)["pmsl"]) == 2)
+
+# ── 9. Fiabilité absolue (09/12) ────────────────────────────────────
+F = dict(SAIS, fiabilite_pmsl={"bas": 1.5, "haut": 4.0})
+df = T.document(entete, tab, F)["cellules"]["45.25,6.75"]
+verifie("écart 0,3 hPa → fiabilité bonne (0)", df[0][I["fiab"]] == 0, df[0])
+verifie("écart 5 hPa → faible (2)", T.fiabilite_jour(np.array([5.0, 5.0]), F["fiabilite_pmsl"]) == 2)
+verifie("écart 2 hPa → moyenne (1)", T.fiabilite_jour(np.array([2.0]), F["fiabilite_pmsl"]) == 1)
+verifie("sans bornes → null", T.fiabilite_jour(np.array([2.0]), None) is None)
+verifie("cellule muette → fiabilité null", T.document(entete, tab, F)["cellules"]["45.00,6.00"][0][I["fiab"]] is None)
 
 # ── 6. JSON strict ───────────────────────────────────────────────────
 try:
