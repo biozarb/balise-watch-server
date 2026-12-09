@@ -208,9 +208,48 @@ def test_chaine():
           centree and centree[0].obs_speed == 25.0, str(centree))
 
 
+def test_vent_fort():
+    print("── garde-fou anti-lissage : les heures où l'OBSERVÉ est fort ──")
+    P = lambda f, o: S.VerifPair(0, f, 200.0, o, 200.0, 10)            # noqa: E731
+    calme = [P(8.0, 9.0)] * 10
+    v = S.vent_fort(calme)
+    check("journée calme : n = 0, None", v.n == 0 and v.err is None and v.bias is None)
+    jour = calme + [P(15.0, 30.0), P(22.0, 20.0), P(40.0, 19.9)]
+    v = S.vent_fort(jour)
+    check("seules les heures OBSERVÉES ≥ 20 comptent (pas le prévu à 40)", v.n == 2, str(v))
+    check("biais signé", proche(v.bias, (-15 + 2) / 2), str(v.bias))
+    check("erreur", proche(v.err, (15 + 2) / 2, 1e-6), str(v.err))
+    # un « lisseur » : bat le franc en erreur moyenne, perd sur le vent fort
+    obs = [5.0] * 20 + [30.0] * 4
+    franc = [P(o + (6 if o < 20 else -6), o) for o in obs]
+    lisse = [P(8.0 if o < 20 else 14.0, o) for o in obs]
+    em = lambda ps: sum(S.pair_error(p)[0] for p in ps) / len(ps)      # noqa: E731
+    check("le lisseur gagne en erreur moyenne…", em(lisse) < em(franc))
+    check("…et le garde-fou le voit perdre sur le vent fort",
+          S.vent_fort(lisse).err > S.vent_fort(franc).err
+          and S.vent_fort(lisse).bias < S.vent_fort(franc).bias)
+    # chaîne : les colonnes sortent, 0 un jour sans vent fort
+    vent = lambda t: 12.0 + 4.0 * ((t // 3600) % 5)                    # noqa: E731  (12…28)
+    snap = {0: [_fcst("1", "m", T0, lambda t: 10.0, None),
+                _fcst("9", "m", T0, lambda t: 10.0, None)]}
+    obs_j = [_obs("1", T0, vent, lambda t: None), _obs("9", T0, lambda t: 6.0, lambda t: None)]
+    rows, _ = J.daily_rows(DAY, snap, obs_j, [], utc_offset_s=3600)
+    R = {r["station_id"]: r for r in rows}
+    check("jour venté : des heures fortes, biais négatif",
+          R["1"]["fort_n_hours"] > 0 and R["1"]["fort_bias"] < -10, str(R["1"]["fort_n_hours"]))
+    check("jour calme : 0 et None", R["9"]["fort_n_hours"] == 0 and R["9"]["fort_err"] is None)
+    check("sans antécédent de biais : colonnes corrigées à None",
+          R["1"]["fort_err_corr_fin"] is None)
+    base = J._SQL_PAR_COLONNE["model_verif_daily"]
+    check("les cinq colonnes nomment leur .sql",
+          all("garde_fou" in base.get(k, "") for k in
+              ("fort_n_hours", "fort_err", "fort_bias",
+               "fort_err_corr_fin", "fort_bias_corr_fin")))
+
+
 def main() -> int:
     for fn in (test_fenetre_retrograde, test_couverture,
-               test_erreur_et_contingence, test_chaine):
+               test_erreur_et_contingence, test_chaine, test_vent_fort):
         fn()
     print(f"\n{OK} assertions vertes, {KO} rouges")
     return 1 if KO else 0

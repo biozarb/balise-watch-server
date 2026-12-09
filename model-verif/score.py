@@ -2368,6 +2368,9 @@ def daily_rows(day: datetime, snapshots: dict[int, list[dict]],
             # jour J (`_biais_fin`) partent dans le cache pour NOURRIR
             # J+1, jamais pour corriger J. Le niveau « balise » du
             # repli est la pente S2 ci-dessus, passée telle quelle.
+            # Lot GARDE-FOU (09/12/2026) : cf. `scoring.vent_fort`.
+            fort = S.vent_fort(pairs)
+            fort_fin = S.VentFort(0, None, None)
             err_fin = mse_fin = niveau_fin = n_fin = None
             sommes_fin = BF.sommes_du_jour(pairs, utc_offset_s)
             pf = (bias_prior_fin or {}).get((key, row["model"], lead_h))
@@ -2382,6 +2385,7 @@ def daily_rows(day: datetime, snapshots: dict[int, list[dict]],
                 niveau_fin = BF.niveau_dominant(compte_fin)
                 if niveau_fin is not None:
                     err_fin = S.series_error(cf).med
+                    fort_fin = S.vent_fort(cf)
                     _, _, mse_fin, _ = S.skill_vs_persistence(cf, obs_for_skill)
                     n_fin = (nj_fin if niveau_fin != BF.NIVEAU_BALISE
                              else n_bias)
@@ -2469,6 +2473,15 @@ def daily_rows(day: datetime, snapshots: dict[int, list[dict]],
                 # ── lot L19 : la dispersion des membres (mélange seul) ─
                 "spread_kmh": _r(spread_kmh),
                 "mix_n_models": row.get("mix_n"),
+                # ── lot GARDE-FOU (09/12/2026) ─────────────────────────
+                # Les heures où l'OBSERVÉ atteint 20 km/h : erreur et
+                # biais, bruts puis corrigés fin. C'est ce qui dit si
+                # une série gagne en lissant. `fort_n_hours` vaut 0 (et
+                # pas None) un jour sans vent fort : c'est un fait.
+                "fort_n_hours": fort.n,
+                "fort_err": _r(fort.err), "fort_bias": _r(fort.bias),
+                "fort_err_corr_fin": _r(fort_fin.err),
+                "fort_bias_corr_fin": _r(fort_fin.bias),
                 # ── lot RAFALES (09/12/2026) ───────────────────────────
                 # Les trois comptes sont des SOMMES (cf. `gust_error`) :
                 # `None`, et pas 0, quand la ligne n'est pas notée en
@@ -6231,6 +6244,12 @@ _SQL_PAR_COLONNE: dict[str, dict[str, str]] = {
         "bias_fin_n_days": "supabase_step69_lot_l19_melange_biais_fin.sql",
         "spread_kmh": "supabase_step69_lot_l19_melange_biais_fin.sql",
         "mix_n_models": "supabase_step69_lot_l19_melange_biais_fin.sql",
+        # supabase_step92_lot_garde_fou_vent_fort.sql — 09/12
+        "fort_n_hours": "supabase_step92_lot_garde_fou_vent_fort.sql",
+        "fort_err": "supabase_step92_lot_garde_fou_vent_fort.sql",
+        "fort_bias": "supabase_step92_lot_garde_fou_vent_fort.sql",
+        "fort_err_corr_fin": "supabase_step92_lot_garde_fou_vent_fort.sql",
+        "fort_bias_corr_fin": "supabase_step92_lot_garde_fou_vent_fort.sql",
         # supabase_step91_lot_rafales.sql — lot RAFALES, 09/12
         "gust_n_hours": "supabase_step91_lot_rafales.sql",
         "gust_mae": "supabase_step91_lot_rafales.sql",

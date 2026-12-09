@@ -452,6 +452,46 @@ def gust_error(pairs: Sequence[GustPair],
 
 
 # ══════════════════════════════════════════════════════════════════
+#  VENT FORT — le garde-fou anti-lissage (lot GARDE-FOU, 09/12/2026)
+# ══════════════════════════════════════════════════════════════════
+
+#: ⛔ UNE ERREUR MOYENNE SE GAGNE EN PRÉVOYANT MOINS DE VENT. Un mélange
+#: de modèles moyenne des vecteurs : il est plus lisse que chacun de ses
+#: membres, et l'erreur vectorielle récompense ce lissage. Mesuré le
+#: 09/12 (38 j, Pioupiou, +6 h) : le mélange brut bat AROME HD de 9 %
+#: en erreur, mais sa variabilité tombe de 0,81× à 0,76× celle de
+#: l'observé, et en vallée il ne détecte plus que 4 % des heures à
+#: 25 km/h contre 10 %. Les heures où le vent OBSERVÉ est fort sont
+#: celles qui comptent pour un pilote, et celles qu'un lissage rate.
+#: ⚠️ Conditionner sur l'OBSERVÉ, jamais sur le prévu : sur le prévu, un
+#: modèle qui n'annonce jamais de vent fort n'aurait aucune heure à se
+#: faire reprocher. Ce n'est pas un seuil de pratique.
+FORT_SEUIL_KMH = 20.0
+
+
+@dataclass(frozen=True)
+class VentFort:
+    n: int
+    err: float | None       # erreur moyenne (vectorielle ou scalaire, cf. pair_error)
+    bias: float | None      # force prévue − observée, moyenne signée
+
+
+def vent_fort(pairs: Sequence[VerifPair],
+              seuil: float = FORT_SEUIL_KMH) -> VentFort:
+    """Erreur et biais sur les seules heures où l'observé atteint `seuil`.
+
+    Des MOYENNES avec leur `n` : pour agréger, pondérer par `n`.
+    """
+    forts = [p for p in pairs if p.obs_speed >= seuil]
+    if not forts:
+        return VentFort(0, None, None)
+    n = len(forts)
+    return VentFort(n=n,
+                    err=math.fsum(pair_error(p)[0] for p in forts) / n,
+                    bias=math.fsum(p.fcst_speed - p.obs_speed for p in forts) / n)
+
+
+# ══════════════════════════════════════════════════════════════════
 #  BIAIS DE SITE
 # ══════════════════════════════════════════════════════════════════
 
