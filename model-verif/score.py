@@ -8454,6 +8454,23 @@ def main() -> int:
     if not args.no_purge:
         _purges(sb, as_of)
 
+    # ── 7. le mélange corrigé servi aux balises (lot GLOUTON, 09/12) ──
+    # ⛔ APRÈS TOUT LE RESTE, ET SOUS UN `try` LARGE, EXPRÈS : c'est un
+    # produit de plus, pas une étape de la notation. Rien de ce qui peut
+    # lui arriver ne doit coûter une nuit de scores (qui, eux, sont
+    # éternels). Son échec se dit en `⛔` sur stderr et dans le journal.
+    # ⓘ Il sert la collecte de CE MATIN (`day + 1`), avec les poids et
+    # les pentes du cache que cette nuit vient de compléter jusqu'à `day`.
+    if republier:
+        try:
+            import glouton
+            glouton.publier(sys.modules[__name__], root, st,
+                            day + timedelta(days=1), naiss, utc_offset_s,
+                            dry_run=args.dry_run)
+        except Exception as exc:                    # noqa: BLE001
+            print(f"  ⛔ glouton : non publié — {type(exc).__name__} : {exc}",
+                  file=sys.stderr)
+
     print(f"✅ terminé ({sb.ecritures} lignes écrites en base)")
     return 0
 
