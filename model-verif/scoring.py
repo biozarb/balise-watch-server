@@ -344,6 +344,114 @@ def series_error(pairs: Sequence[VerifPair]) -> SeriesError:
 
 
 # ══════════════════════════════════════════════════════════════════
+#  RAFALES — lot RAFALES (09/12/2026), Python SEUL (pas de jumeau TS)
+# ══════════════════════════════════════════════════════════════════
+
+#: ⛔ LA RAFALE N'EST PAS UN VENT MOYEN, ET SA FENÊTRE N'EST PAS LA MÊME.
+#: La rafale qu'un modèle donne à l'heure H est le MAXIMUM de l'heure
+#: écoulée (`wind_gusts_10m` d'Open-Meteo : « maximum of the preceding
+#: hour »). Elle se compare donc au maximum observé sur ]H − pas ; H],
+#: fenêtre RÉTROGRADE et pleine — pas aux ±20 min centrées du vent
+#: moyen, qui en rateraient un tiers et liraient 20 min de l'heure
+#: suivante. Deux heures consécutives ne partagent aucun relevé
+#: (intervalles semi-ouverts) : l'indépendance du test apparié tient.
+#:
+#: Un maximum n'existe que si l'heure a été REGARDÉE. Le critère est un
+#: trou, pas un compte : un compte fixe (10 relevés) noterait Pioupiou
+#: (4 min) et jamais un réseau à 10 min. Aucun trou de plus de 20 min,
+#: bords compris, et au moins 3 relevés.
+GUST_MAX_GAP_MS = 20 * 60 * 1000
+GUST_MIN_SAMPLES = 3
+#: Le seuil de la table de contingence (km/h). ⚠️ Ce n'est PAS un seuil
+#: de pratique ni un niveau de pilote : c'est le seuil où l'on compte
+#: « annoncée / atteinte », pour qu'un taux de fausses alertes soit
+#: calculable. Mesuré le 09/12 (38 j, Pioupiou) : à 30 km/h, 76 % de
+#: détection et 42 % de fausses alertes pour AROME HD.
+GUST_SEUIL_KMH = 30.0
+
+
+@dataclass(frozen=True)
+class GustPair:
+    t: int              # ms, FIN de l'heure
+    fcst: float
+    obs: float
+    n_obs: int
+
+
+def pair_gust(times: Sequence[int],
+              fcst_gust: Sequence[float | None] | None,
+              obs: Sequence[tuple[int, float | None]],
+              step_ms: int = 3600 * 1000) -> list[GustPair]:
+    """Apparie la rafale prévue à H au maximum observé sur ]H − pas ; H].
+
+    `obs` : des couples (t_ms, rafale). Une heure mal couverte (trou de
+    plus de `GUST_MAX_GAP_MS`, bords compris) est ABSENTE du résultat,
+    jamais comblée : le maximum d'une demi-heure n'est pas celui de
+    l'heure, et il serait toujours trop bas — un biais qui flatterait
+    tout modèle qui sous-estime.
+    """
+    if not times or not fcst_gust or not obs:
+        return []
+    ordered = sorted((t, g) for t, g in obs if _finite(g))
+    pairs: list[GustPair] = []
+    lo = 0
+    for i, t in enumerate(times):
+        fg = fcst_gust[i] if i < len(fcst_gust) else None
+        if not _finite(fg):
+            continue
+        debut = t - step_ms
+        while lo < len(ordered) and ordered[lo][0] <= debut:
+            lo += 1
+        j = lo
+        dernier, trou, n, mx = debut, 0, 0, None
+        while j < len(ordered) and ordered[j][0] <= t:
+            ts, g = ordered[j]
+            trou = max(trou, ts - dernier)
+            dernier = ts
+            mx = g if mx is None or g > mx else mx
+            n += 1
+            j += 1
+        trou = max(trou, t - dernier)
+        if n < GUST_MIN_SAMPLES or trou > GUST_MAX_GAP_MS:
+            continue
+        pairs.append(GustPair(t=t, fcst=float(fg), obs=float(mx), n_obs=n))
+    return pairs
+
+
+@dataclass(frozen=True)
+class GustError:
+    n: int
+    mae: float | None
+    bias: float | None      # prévu − observé, moyenne signée
+    hit: int                # annoncée ≥ seuil ET atteinte
+    false_alarm: int        # annoncée, pas atteinte
+    miss: int               # atteinte, pas annoncée
+
+
+def gust_error(pairs: Sequence[GustPair],
+               seuil: float = GUST_SEUIL_KMH) -> GustError:
+    """Erreur de rafale d'une journée, et sa table de contingence.
+
+    Les trois comptes sont des SOMMES : ils s'additionnent d'un jour à
+    l'autre et d'une balise à l'autre, et c'est la somme qui se divise
+    (détection = hit / (hit + miss), fausses alertes = fa / (hit + fa)).
+    Une moyenne de taux journaliers donnerait le même poids à une
+    journée d'une rafale qu'à une journée de vingt.
+    """
+    n = len(pairs)
+    if n == 0:
+        return GustError(0, None, None, 0, 0, 0)
+    ecarts = [p.fcst - p.obs for p in pairs]
+    hit = sum(1 for p in pairs if p.fcst >= seuil and p.obs >= seuil)
+    fa = sum(1 for p in pairs if p.fcst >= seuil and p.obs < seuil)
+    miss = sum(1 for p in pairs if p.fcst < seuil and p.obs >= seuil)
+    return GustError(n=n,
+                     mae=math.fsum(abs(e) for e in ecarts) / n,
+                     bias=math.fsum(ecarts) / n,
+                     hit=hit, false_alarm=fa, miss=miss)
+
+
+# ══════════════════════════════════════════════════════════════════
 #  BIAIS DE SITE
 # ══════════════════════════════════════════════════════════════════
 

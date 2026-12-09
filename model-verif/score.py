@@ -2074,6 +2074,21 @@ def to_obs_samples(row: dict) -> list[S.ObsSample]:
     return out
 
 
+def to_gust_samples(row: dict) -> list[tuple[int, float | None]]:
+    """Les rafales relevées d'une ligne `obs*/`, en (t_ms, rafale).
+
+    ⓘ Lot RAFALES (09/12/2026). À part d'`ObsSample`, et exprès :
+    `ObsSample` a un jumeau TypeScript et un banc de parité, la rafale
+    n'en a pas. Un réseau qui ne sert pas de rafale rend une liste de
+    `None` : `pair_gust` n'en tire aucune paire, et les colonnes sortent
+    à `None` — jamais à zéro.
+    """
+    t = row.get("t") or []
+    g = row.get("gust") or []
+    return [(int(ts) * 1000, g[i] if i < len(g) else None)
+            for i, ts in enumerate(t)]
+
+
 def fcst_times_ms(row: dict) -> list[int]:
     """Reconstitue les heures valides depuis `t0` + `step_s`."""
     n = len(row.get("speed") or [])
@@ -2164,6 +2179,13 @@ def daily_rows(day: datetime, snapshots: dict[int, list[dict]],
     day_start_ms = int(day.replace(tzinfo=timezone.utc).timestamp()) * 1000
     obs_by_st = {f"{r['source']}:{r['station_id']}": to_obs_samples(r) for r in obs_day}
     prev_by_st = {f"{r['source']}:{r['station_id']}": to_obs_samples(r) for r in obs_prev}
+    # Lot RAFALES (09/12/2026) : les rafales relevées du jour ET de la
+    # veille — la première heure de la journée (00:00) a sa fenêtre
+    # ]23:00 ; 00:00] dans la veille.
+    gust_by_st: dict[str, list] = {}
+    for _r_obs in (*obs_prev, *obs_day):
+        gust_by_st.setdefault(f"{_r_obs['source']}:{_r_obs['station_id']}",
+                              []).extend(to_gust_samples(_r_obs))
 
     # Le régime s'établit une fois par balise, sur le snapshot le plus
     # frais : c'est celui qui décrit le mieux la journée qui a eu lieu.
@@ -2388,6 +2410,23 @@ def daily_rows(day: datetime, snapshots: dict[int, list[dict]],
                 if _vals:
                     spread_kmh = math.sqrt(sum(v * v for v in _vals) / len(_vals))
 
+            # ── lot RAFALES (09/12/2026) ───────────────────────────────
+            # ⛔ Fenêtre RÉTROGRADE et pleine, pas les ±20 min du vent
+            # moyen : cf. `scoring.pair_gust`. La ligne n'est notée en
+            # rafale que si elle en PORTE (un flux « vent seul » comme
+            # `fcstreduit/`, ou un mélange, sort `None` partout) et à
+            # partir du même plancher d'heures que le vent. Les rafales
+            # n'entrent ni dans le rang, ni dans le biais, ni dans le
+            # mélange : ce sont des colonnes de plus, rien d'autre.
+            rafale = S.GustError(0, None, None, 0, 0, 0)
+            if row.get("gust") and not row.get("synthese"):
+                _g = row["gust"]
+                _gp = S.pair_gust(sub_t, [_g[i] if i < len(_g) else None
+                                          for i in idx],
+                                  gust_by_st.get(key) or [], pas_s * 1000)
+                if len(_gp) >= plancher_du_pas(pas_s):
+                    rafale = S.gust_error(_gp)
+
             rows.append({
                 "day": day.strftime("%Y-%m-%d"),
                 "source": row["source"], "station_id": row["station_id"],
@@ -2430,6 +2469,16 @@ def daily_rows(day: datetime, snapshots: dict[int, list[dict]],
                 # ── lot L19 : la dispersion des membres (mélange seul) ─
                 "spread_kmh": _r(spread_kmh),
                 "mix_n_models": row.get("mix_n"),
+                # ── lot RAFALES (09/12/2026) ───────────────────────────
+                # Les trois comptes sont des SOMMES (cf. `gust_error`) :
+                # `None`, et pas 0, quand la ligne n'est pas notée en
+                # rafale — un 0 se lirait « aucune rafale annoncée ».
+                "gust_n_hours": rafale.n or None,
+                "gust_mae": _r(rafale.mae),
+                "gust_bias": _r(rafale.bias),
+                "gust_hit": rafale.hit if rafale.n else None,
+                "gust_false_alarm": rafale.false_alarm if rafale.n else None,
+                "gust_miss": rafale.miss if rafale.n else None,
                 # ── lot L19 : les sommes par cellule, clé PRIVÉE ───────
                 # Même patron que `_murphy` : elles voyagent dans le
                 # cache de rejeu, `_pour_la_base` les retire, et
@@ -6182,6 +6231,13 @@ _SQL_PAR_COLONNE: dict[str, dict[str, str]] = {
         "bias_fin_n_days": "supabase_step69_lot_l19_melange_biais_fin.sql",
         "spread_kmh": "supabase_step69_lot_l19_melange_biais_fin.sql",
         "mix_n_models": "supabase_step69_lot_l19_melange_biais_fin.sql",
+        # supabase_step91_lot_rafales.sql — lot RAFALES, 09/12
+        "gust_n_hours": "supabase_step91_lot_rafales.sql",
+        "gust_mae": "supabase_step91_lot_rafales.sql",
+        "gust_bias": "supabase_step91_lot_rafales.sql",
+        "gust_hit": "supabase_step91_lot_rafales.sql",
+        "gust_false_alarm": "supabase_step91_lot_rafales.sql",
+        "gust_miss": "supabase_step91_lot_rafales.sql",
         # ⓘ Pas de `mse_model_comb_vec` : les deux définitions vivent sur
         # les mêmes heures, donc le MSE du modèle est le MÊME. Une
         # seconde colonne aurait laissé croire à deux populations.
