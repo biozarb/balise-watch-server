@@ -306,9 +306,9 @@ function longestRun(rows, keep) {
   return best;
 }
 var PRACTICES = ["plouf", "local", "distance"];
-var PLOUF_MAX_KMH = 15;
+var PLOUF_MAX_KMH = 10;
 var FLIGHT_MAX_KMH = 20;
-var PLOUF_MAX_GUST_KMH = 20;
+var PLOUF_MAX_GUST_KMH = 15;
 var FLIGHT_MAX_GUST_KMH = 25;
 var PLOUF_MAX_CLASS = 1;
 var LOCAL_MIN_CEIL_GAIN_M = 500;
