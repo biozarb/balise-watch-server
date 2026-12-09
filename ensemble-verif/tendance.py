@@ -103,7 +103,20 @@ MS_KMH = 3.6
 # ──────────────────────────────────────────────────────────────────────
 
 def charger_seuils(fichier=None) -> dict:
-    return json.loads(pathlib.Path(fichier or FICHIER_SEUILS).read_text(encoding="utf-8"))["variables"]
+    """Le document de coupures tel quel (format par saisons depuis le 09/12,
+    ou l'ancien format à plat {"variables": …})."""
+    return json.loads(pathlib.Path(fichier or FICHIER_SEUILS).read_text(encoding="utf-8"))
+
+
+def seuils_du_mois(doc: dict, mois: int) -> dict:
+    """{variable: {tranche: coupures|None}} pour le mois du JOUR prévu. Les
+    terciles dépendent de la saison (la dispersion d'hiver est bien plus
+    large) : une coupure unique saturait en « désaccord » l'hiver."""
+    if "saisons" in doc:
+        for sa in doc["saisons"].values():
+            if mois in sa["mois"]: return sa["variables"]
+        return {}
+    return doc.get("variables", doc)
 
 
 def coupures_du_pas(seuils_var: dict, lead_h: int):
@@ -205,6 +218,7 @@ def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
     heure_pas = [v.astimezone(FUSEAU).hour for v in valid]
     V, Vsd, V10, V90 = f("vent10_moy"), f("vent10_sd"), f("vent10_p10"), f("vent10_p90")
     PP = f("p_pluie_1mm")
+    seuils_jour = {j: seuils_du_mois(seuils, int(j[5:7])) for j in jours}
     out = {}
     for ic, (la, lo) in enumerate(entete["cellules"]):
         lignes = []
@@ -221,11 +235,11 @@ def tendance_cellules(entete: dict, tab: dict, seuils: dict) -> dict:
                 _r(_nanmean(V[ip, ic]) * MS_KMH, 0),
                 _r(_nanmean(V10[ip, ic]) * MS_KMH, 0), _r(_nanmean(V90[ip, ic]) * MS_KMH, 0),
                 _r(_nanmax(V90[ip, ic]) * MS_KMH, 0),
-                desaccord_jour(Vsd[ip, ic], lj, seuils["vent10"]),
+                desaccord_jour(Vsd[ip, ic], lj, seuils_jour[j].get("vent10") or {}),
                 None if not np.isfinite(pmax) else int(round(pmax * N)),
                 n_pas, n_pas_pluie,
                 _r(_nanmean(P[ip, ic]), 0), _r(_nanmean(P10[ip, ic]), 0), _r(_nanmean(P90[ip, ic]), 0),
-                desaccord_jour(Psd[ip, ic], lj, seuils.get("pmsl") or {}),
+                desaccord_jour(Psd[ip, ic], lj, seuils_jour[j].get("pmsl") or {}),
                 *clair_midi(CL[:, ic], ip, heure_pas, N),
                 *flux_midi(FU[:, ic], FV[:, ic], FA[:, ic], ip, heure_pas, N),
             ])

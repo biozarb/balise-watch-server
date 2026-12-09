@@ -122,6 +122,16 @@ verifie("le 09 (seul pas à 1 h) : flux null", c0[2][I["flux_dir"]] is None)
 v1 = T.document(entete, tab_v1, SEUILS)["cellules"]["45.25,6.75"]
 verifie("objet v1 (sans pression) : pression et flux null, le reste intact", v1[0][I["p_moy"]] is None and v1[0][I["flux_dir"]] is None and v1[0][I["t_max"]] == 7.0, v1[0])
 
+# ── 8. Coupures par saison (09/12) ──────────────────────────────────
+SAIS = {"saisons": {"chaude": {"mois": [5, 6, 7, 8, 9], "variables": {"vent10": SEUILS["vent10"], "pmsl": {"J0-J1": {"de_h": 6, "a_h": 25, "bas": 0.1, "haut": 0.2}}}},
+                    "froide": {"mois": [10, 11, 12, 1, 2, 3, 4], "variables": {"vent10": SEUILS["vent10"], "pmsl": {"J0-J1": {"de_h": 6, "a_h": 25, "bas": 0.5, "haut": 1.0}}}}}}
+verifie("décembre → coupures froides", T.seuils_du_mois(SAIS, 12)["pmsl"]["J0-J1"]["bas"] == 0.5)
+verifie("juillet → coupures chaudes", T.seuils_du_mois(SAIS, 7)["pmsl"]["J0-J1"]["bas"] == 0.1)
+verifie("ancien format à plat accepté", T.seuils_du_mois({"variables": SEUILS}, 12) == SEUILS)
+ds = T.document(entete, tab, SAIS)["cellules"]["45.25,6.75"]
+verifie("07/12 : sd 0,3 avec coupures froides → accord (0)", ds[0][I["desaccord_p"]] == 0, ds[0])
+verifie("même jour avec coupures d'été (0,1/0,2) → désaccord (2)", T.desaccord_jour(np.array([0.3]), [6], T.seuils_du_mois(SAIS, 7)["pmsl"]) == 2)
+
 # ── 6. JSON strict ───────────────────────────────────────────────────
 try:
     json.dumps(doc, allow_nan=False); verifie("JSON sans NaN", True)

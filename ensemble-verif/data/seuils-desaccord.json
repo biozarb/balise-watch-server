@@ -1,121 +1,331 @@
 {
- "periode": "2026-05-01 -> 2026-12-05",
+ "methode": "terciles de la dispersion (sd des membres) par variable, tranche d'échéance et SAISON ; une tranche qui ne passe pas le critère de retenue dans sa saison vaut null. Saisons séparées le 09/12/2026 : avec des coupures uniques mai–décembre, l'été sortait à ~50 % « accord » et décembre à ~70 % « désaccord » (pression). ⚠️ La saison froide n'est mesurée que sur oct.–déc. 2026 : janvier–avril restent à confirmer (rejeu possible depuis le 02/07/2025).",
  "critere": {
   "n_min": 200,
   "terciles_min": 1.2,
   "corr_min": 0.15
  },
- "variables": {
-  "t2m": {
-   "J0-J1": {
-    "de_h": 6,
-    "a_h": 25,
-    "bas": 0.696,
-    "haut": 0.914,
-    "n": 127012,
-    "ratio_terciles": 1.53,
-    "spearman": 0.18
-   },
-   "J1-J2": {
-    "de_h": 25,
-    "a_h": 49,
-    "bas": 0.794,
-    "haut": 1.041,
-    "n": 126903,
-    "ratio_terciles": 1.49,
-    "spearman": 0.18
-   },
-   "J2-J3": {
-    "de_h": 49,
-    "a_h": 73,
-    "bas": 0.887,
-    "haut": 1.174,
-    "n": 126289,
-    "ratio_terciles": 1.44,
-    "spearman": 0.16
-   },
-   "J3-J5": {
-    "de_h": 73,
-    "a_h": 121,
-    "bas": 1.078,
-    "haut": 1.474,
-    "n": 250733,
-    "ratio_terciles": 1.44,
-    "spearman": 0.16
-   },
-   "J5-J10": {
-    "de_h": 121,
-    "a_h": 241,
-    "bas": 1.7,
-    "haut": 2.432,
-    "n": 615891,
-    "ratio_terciles": 1.69,
-    "spearman": 0.23
-   },
-   "J10-J15": {
-    "de_h": 241,
-    "a_h": 361,
-    "bas": 2.49,
-    "haut": 3.295,
-    "n": 600328,
-    "ratio_terciles": 1.68,
-    "spearman": 0.23
+ "saisons": {
+  "chaude": {
+   "mois": [
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "periode": "2026-05-01 -> 2026-09-30",
+   "variables": {
+    "t2m": {
+     "J0-J1": {
+      "de_h": 6,
+      "a_h": 25,
+      "bas": 0.7,
+      "haut": 0.912,
+      "n": 89306,
+      "ratio_terciles": 1.49,
+      "spearman": 0.17
+     },
+     "J1-J2": {
+      "de_h": 25,
+      "a_h": 49,
+      "bas": 0.787,
+      "haut": 1.019,
+      "n": 89275,
+      "ratio_terciles": 1.47,
+      "spearman": 0.16
+     },
+     "J2-J3": null,
+     "J3-J5": null,
+     "J5-J10": {
+      "de_h": 121,
+      "a_h": 241,
+      "bas": 1.642,
+      "haut": 2.402,
+      "n": 444680,
+      "ratio_terciles": 1.65,
+      "spearman": 0.22
+     },
+     "J10-J15": {
+      "de_h": 241,
+      "a_h": 361,
+      "bas": 2.43,
+      "haut": 3.309,
+      "n": 443411,
+      "ratio_terciles": 1.7,
+      "spearman": 0.24
+     }
+    },
+    "vent10": {
+     "J0-J1": null,
+     "J1-J2": {
+      "de_h": 25,
+      "a_h": 49,
+      "bas": 0.548,
+      "haut": 0.741,
+      "n": 88850,
+      "ratio_terciles": 1.4,
+      "spearman": 0.15
+     },
+     "J2-J3": {
+      "de_h": 49,
+      "a_h": 73,
+      "bas": 0.59,
+      "haut": 0.801,
+      "n": 88793,
+      "ratio_terciles": 1.42,
+      "spearman": 0.16
+     },
+     "J3-J5": {
+      "de_h": 73,
+      "a_h": 121,
+      "bas": 0.669,
+      "haut": 0.925,
+      "n": 177392,
+      "ratio_terciles": 1.44,
+      "spearman": 0.17
+     },
+     "J5-J10": {
+      "de_h": 121,
+      "a_h": 241,
+      "bas": 0.856,
+      "haut": 1.205,
+      "n": 442788,
+      "ratio_terciles": 1.52,
+      "spearman": 0.19
+     },
+     "J10-J15": {
+      "de_h": 241,
+      "a_h": 361,
+      "bas": 1.0,
+      "haut": 1.367,
+      "n": 441688,
+      "ratio_terciles": 1.5,
+      "spearman": 0.2
+     }
+    },
+    "pmsl": {
+     "J0-J1": {
+      "de_h": 6,
+      "a_h": 25,
+      "bas": 0.32,
+      "haut": 0.413,
+      "n": 89298,
+      "ratio_terciles": 1.43,
+      "spearman": 0.17
+     },
+     "J1-J2": {
+      "de_h": 25,
+      "a_h": 49,
+      "bas": 0.453,
+      "haut": 0.595,
+      "n": 89267,
+      "ratio_terciles": 1.41,
+      "spearman": 0.16
+     },
+     "J2-J3": {
+      "de_h": 49,
+      "a_h": 73,
+      "bas": 0.629,
+      "haut": 0.84,
+      "n": 89206,
+      "ratio_terciles": 1.42,
+      "spearman": 0.16
+     },
+     "J3-J5": {
+      "de_h": 73,
+      "a_h": 121,
+      "bas": 0.975,
+      "haut": 1.384,
+      "n": 178210,
+      "ratio_terciles": 1.84,
+      "spearman": 0.28
+     },
+     "J5-J10": {
+      "de_h": 121,
+      "a_h": 241,
+      "bas": 2.107,
+      "haut": 3.005,
+      "n": 444718,
+      "ratio_terciles": 2.3,
+      "spearman": 0.36
+     },
+     "J10-J15": {
+      "de_h": 241,
+      "a_h": 361,
+      "bas": 3.31,
+      "haut": 4.248,
+      "n": 443491,
+      "ratio_terciles": 1.64,
+      "spearman": 0.24
+     }
+    }
    }
   },
-  "vent10": {
-   "J0-J1": {
-    "de_h": 6,
-    "a_h": 25,
-    "bas": 0.5,
-    "haut": 0.681,
-    "n": 126649,
-    "ratio_terciles": 1.45,
-    "spearman": 0.17
-   },
-   "J1-J2": {
-    "de_h": 25,
-    "a_h": 49,
-    "bas": 0.542,
-    "haut": 0.741,
-    "n": 126545,
-    "ratio_terciles": 1.47,
-    "spearman": 0.18
-   },
-   "J2-J3": {
-    "de_h": 49,
-    "a_h": 73,
-    "bas": 0.587,
-    "haut": 0.811,
-    "n": 125935,
-    "ratio_terciles": 1.5,
-    "spearman": 0.19
-   },
-   "J3-J5": {
-    "de_h": 73,
-    "a_h": 121,
-    "bas": 0.673,
-    "haut": 0.951,
-    "n": 250041,
-    "ratio_terciles": 1.55,
-    "spearman": 0.2
-   },
-   "J5-J10": {
-    "de_h": 121,
-    "a_h": 241,
-    "bas": 0.872,
-    "haut": 1.253,
-    "n": 614305,
-    "ratio_terciles": 1.62,
-    "spearman": 0.22
-   },
-   "J10-J15": {
-    "de_h": 241,
-    "a_h": 361,
-    "bas": 1.025,
-    "haut": 1.433,
-    "n": 598862,
-    "ratio_terciles": 1.62,
-    "spearman": 0.22
+  "froide": {
+   "mois": [
+    10,
+    11,
+    12,
+    1,
+    2,
+    3,
+    4
+   ],
+   "periode": "2026-10-01 -> 2026-12-08",
+   "variables": {
+    "t2m": {
+     "J0-J1": {
+      "de_h": 6,
+      "a_h": 25,
+      "bas": 0.693,
+      "haut": 0.925,
+      "n": 39334,
+      "ratio_terciles": 1.53,
+      "spearman": 0.19
+     },
+     "J1-J2": {
+      "de_h": 25,
+      "a_h": 49,
+      "bas": 0.822,
+      "haut": 1.103,
+      "n": 38776,
+      "ratio_terciles": 1.52,
+      "spearman": 0.18
+     },
+     "J2-J3": {
+      "de_h": 49,
+      "a_h": 73,
+      "bas": 0.94,
+      "haut": 1.253,
+      "n": 38223,
+      "ratio_terciles": 1.51,
+      "spearman": 0.18
+     },
+     "J3-J5": {
+      "de_h": 73,
+      "a_h": 121,
+      "bas": 1.168,
+      "haut": 1.566,
+      "n": 74811,
+      "ratio_terciles": 1.47,
+      "spearman": 0.16
+     },
+     "J5-J10": {
+      "de_h": 121,
+      "a_h": 241,
+      "bas": 1.844,
+      "haut": 2.482,
+      "n": 176951,
+      "ratio_terciles": 1.67,
+      "spearman": 0.23
+     },
+     "J10-J15": {
+      "de_h": 241,
+      "a_h": 361,
+      "bas": 2.648,
+      "haut": 3.293,
+      "n": 162657,
+      "ratio_terciles": 1.61,
+      "spearman": 0.21
+     }
+    },
+    "vent10": {
+     "J0-J1": {
+      "de_h": 6,
+      "a_h": 25,
+      "bas": 0.479,
+      "haut": 0.661,
+      "n": 39401,
+      "ratio_terciles": 1.62,
+      "spearman": 0.22
+     },
+     "J1-J2": {
+      "de_h": 25,
+      "a_h": 49,
+      "bas": 0.526,
+      "haut": 0.735,
+      "n": 38844,
+      "ratio_terciles": 1.66,
+      "spearman": 0.23
+     },
+     "J2-J3": {
+      "de_h": 49,
+      "a_h": 73,
+      "bas": 0.578,
+      "haut": 0.83,
+      "n": 38291,
+      "ratio_terciles": 1.72,
+      "spearman": 0.24
+     },
+     "J3-J5": {
+      "de_h": 73,
+      "a_h": 121,
+      "bas": 0.679,
+      "haut": 1.026,
+      "n": 74947,
+      "ratio_terciles": 1.83,
+      "spearman": 0.26
+     },
+     "J5-J10": {
+      "de_h": 121,
+      "a_h": 241,
+      "bas": 0.922,
+      "haut": 1.394,
+      "n": 177262,
+      "ratio_terciles": 1.9,
+      "spearman": 0.28
+     },
+     "J10-J15": {
+      "de_h": 241,
+      "a_h": 361,
+      "bas": 1.139,
+      "haut": 1.629,
+      "n": 162919,
+      "ratio_terciles": 1.81,
+      "spearman": 0.26
+     }
+    },
+    "pmsl": {
+     "J0-J1": null,
+     "J1-J2": null,
+     "J2-J3": {
+      "de_h": 49,
+      "a_h": 73,
+      "bas": 0.839,
+      "haut": 1.151,
+      "n": 38269,
+      "ratio_terciles": 1.54,
+      "spearman": 0.2
+     },
+     "J3-J5": {
+      "de_h": 73,
+      "a_h": 121,
+      "bas": 1.413,
+      "haut": 2.103,
+      "n": 74903,
+      "ratio_terciles": 1.92,
+      "spearman": 0.29
+     },
+     "J5-J10": {
+      "de_h": 121,
+      "a_h": 241,
+      "bas": 3.499,
+      "haut": 4.873,
+      "n": 177174,
+      "ratio_terciles": 2.75,
+      "spearman": 0.42
+     },
+     "J10-J15": {
+      "de_h": 241,
+      "a_h": 361,
+      "bas": 6.277,
+      "haut": 7.591,
+      "n": 162880,
+      "ratio_terciles": 2.32,
+      "spearman": 0.36
+     }
+    }
    }
   }
  }
