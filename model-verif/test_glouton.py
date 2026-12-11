@@ -56,8 +56,10 @@ def main() -> int:
     check("la balise qui a poids ET pente est servie", u1 in st)
     check("⛔ poids sans pente : PAS servie (jamais le mélange brut)", u2 not in st)
     check("pente sans poids : pas servie", u3 not in st)
-    check("autre réseau que Pioupiou : pas servi", "ffvl:9" not in st)
-    check("le compte des balises vues dit la population", doc["n_balises_vues"] == 3)
+    check("autre réseau que Pioupiou : servi aussi (11/12)", "ffvl:9" in st)
+    check("le compte des balises vues dit la population", doc["n_balises_vues"] == 4)
+    seuls = G.produire(rows, JOUR, LEADS, poids, s2, {}, 3600, sources=("pioupiou",))
+    check("le filtre par réseau reste disponible", "ffvl:9" not in seuls["stations"])
     s = st.get(u1) or {"speed": [], "dir": [], "jours": [], "t0": 0}
     check("48 heures : J+0 et J+1, pas J+2 (aucun poids à +48 h)",
           len(s["speed"]) == 48 and s["t0"] == T0, str(len(s["speed"])))

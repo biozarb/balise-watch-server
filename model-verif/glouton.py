@@ -28,6 +28,16 @@ la notation note ensuite sous `bw_mix` / `err_vec_med_corr_fin`.
 ⓘ Balises seulement. Entre deux balises il n'y a ni poids ni pente : la
 grille 3D d'AGRUME n'est pas touchée.
 
+ⓘ TOUS LES RÉSEAUX depuis le 11/12/2026 (feu vert de Yann). Hors
+Pioupiou, le mélange n'a que le groupe réduit (flux `fcstreduit/`).
+Sonde du 11/12 sur les Pioupiou, où les deux se comparent : ce groupe,
+corrigé par balise, fait 5,58 km/h contre 5,40 avec les neuf modèles et
+6,54 pour AROME HD brut.
+⚠️ `fcstreduit/` du jour est écrit vers 06:09 locale, la notation finit
+vers 06:20 : si elle finit plus tôt, les autres réseaux manquent ce
+jour-là (le fichier ne porte alors que les Pioupiou, et le dit par
+`n_balises_vues`).
+
 Usage (à la main) :
     python3 glouton.py --dry-run          # tout calculer, ne rien publier
 Chaque nuit, `score.py` l'appelle après avoir publié les scores, sous un
@@ -127,13 +137,13 @@ def serie_balise(lignes: list[dict], unit: str, jour0_s: int,
 
 def produire(rows: list[dict], jour0: datetime, lead_by_offset: dict[int, int],
              poids: dict, prior_s2: dict, prior_fin: dict,
-             utc_offset_s: int, sources=("pioupiou",),
+             utc_offset_s: int, sources=None,
              prior_raf: dict | None = None) -> dict:
     """Le document publié. Pure : aucune lecture, aucune écriture."""
     jour0_s = int(jour0.replace(tzinfo=timezone.utc).timestamp())
     par_unite: dict[str, list[dict]] = {}
     for r in rows:
-        if r.get("source") in sources:
+        if sources is None or r.get("source") in sources:
             par_unite.setdefault(MX.unite(r), []).append(r)
     stations: dict[str, dict] = {}
     for unit, lignes in sorted(par_unite.items()):
