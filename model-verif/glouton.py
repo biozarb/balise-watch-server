@@ -34,9 +34,12 @@ Sonde du 11/12 sur les Pioupiou, où les deux se comparent : ce groupe,
 corrigé par balise, fait 5,58 km/h contre 5,40 avec les neuf modèles et
 6,54 pour AROME HD brut.
 ⚠️ `fcstreduit/` du jour est écrit vers 06:09 locale, la notation finit
-vers 06:20 : si elle finit plus tôt, les autres réseaux manquent ce
-jour-là (le fichier ne porte alors que les Pioupiou, et le dit par
-`n_balises_vues`).
+vers 06:20 : 14 minutes de marge seulement. DEUX DÉFENSES (11/12) :
+  1. `attendre_reduit` : la publication attend la collecte réduite,
+     20 minutes au plus (le run a ~56 min sous son chien de garde) ;
+  2. si elle n'est toujours pas là, `reporter` garde pour UN jour les
+     balises du fichier de la veille absentes du nouveau (leurs séries
+     couvrent 72 h), marquées `reporte: 1`. Jamais deux jours de suite.
 
 Usage (à la main) :
     python3 glouton.py --dry-run          # tout calculer, ne rien publier
@@ -57,6 +60,63 @@ import melange as MX     # noqa: E402
 import scoring as S      # noqa: E402
 
 CLE = "agrume_glouton.json"
+
+#: Attente maximale de la collecte réduite, et pas de l'attente.
+ATTENTE_REDUIT_S = 20 * 60
+ATTENTE_PAS_S = 30
+
+
+def reduit_present(J, root, st, jour0) -> bool | None:
+    """La collecte réduite de `jour0` est-elle écrite ? `None` = on ne
+    sait pas le dire (module sans `fcst_reduit_key`) : on n'attend pas."""
+    cle_de = getattr(J, "fcst_reduit_key", None)
+    if cle_de is None:
+        return None
+    cle = cle_de(jour0)
+    # ⚠️ Le témoin `.r2ok`, pas le fichier : il est posé APRÈS l'écriture.
+    if root is not None and (pathlib.Path(root) / (cle + ".r2ok")).exists():
+        return True
+    try:
+        return bool(st is not None and hasattr(st, "exists") and st.exists(cle))
+    except Exception:                                   # réseau : « pas encore »
+        return False
+
+
+def attendre_reduit(J, root, st, jour0, max_s=ATTENTE_REDUIT_S, pas_s=ATTENTE_PAS_S,
+                    dormir=None) -> bool:
+    """Attend la collecte réduite, `max_s` au plus. Rend si elle est là."""
+    import time
+    dormir = dormir or time.sleep
+    attendu = 0
+    while True:
+        etat = reduit_present(J, root, st, jour0)
+        if etat is None or etat:
+            if attendu:
+                print(f"  glouton : collecte réduite arrivée après {attendu} s d'attente")
+            return True
+        if attendu >= max_s:
+            print(f"  ⚠️ glouton : collecte réduite toujours absente après {attendu} s",
+                  file=sys.stderr)
+            return False
+        dormir(pas_s)
+        attendu += pas_s
+
+
+def reporter(doc: dict, ancien, jour0: datetime) -> int:
+    """Garde pour UN jour les balises du fichier de la veille absentes du
+    nouveau. Rend leur nombre. Ne reporte ni un fichier plus vieux que la
+    veille, ni une balise déjà reportée."""
+    if not isinstance(ancien, dict) or ancien.get("version") != doc.get("version"):
+        return 0
+    if ancien.get("emis") != (jour0 - timedelta(days=1)).strftime("%Y-%m-%d"):
+        return 0
+    n = 0
+    for unit, s in (ancien.get("stations") or {}).items():
+        if unit in doc["stations"] or s.get("reporte"):
+            continue
+        doc["stations"][unit] = dict(s, reporte=1)
+        n += 1
+    return n
 VERSION = 1
 DAY_S = 86400
 
@@ -161,10 +221,11 @@ def produire(rows: list[dict], jour0: datetime, lead_by_offset: dict[int, int],
 
 
 def publier(J, root: pathlib.Path, st, jour0: datetime, naiss, utc_offset_s: int,
-            dry_run: bool = False) -> dict:
+            dry_run: bool = False, dormir=None) -> dict:
     """Lit la collecte de `jour0`, bâtit les antécédents, publie. `J` est le
     module `score` (passé par l'appelant : quand `score.py` est le
     programme, `import score` en chargerait une SECONDE copie)."""
+    reduit_la = dry_run or attendre_reduit(J, root, st, jour0, dormir=dormir)
     rows, bilan = J.snapshot_rows_et_bilan(root, jour0, st)
     if not rows:
         print(f"  ⓘ glouton : aucune collecte pour {jour0:%Y-%m-%d} — rien publié")
@@ -176,6 +237,13 @@ def publier(J, root: pathlib.Path, st, jour0: datetime, naiss, utc_offset_s: int
                    utc_offset_s,
                    prior_raf=J.prior_rafale(root, jour0, naiss=naiss))
     doc["as_of"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not reduit_la and st is not None and hasattr(st, "get"):
+        try:
+            brut = st.get(CLE)
+            k = reporter(doc, json.loads(brut) if brut else None, jour0)
+            print(f"  ⚠️ glouton : {k} balise(s) reportée(s) du fichier de la veille")
+        except Exception as e:                          # jamais bloquant
+            print(f"  ⚠️ glouton : report impossible ({e})", file=sys.stderr)
     n = len(doc["stations"])
     heures = sum(sum(j["n_heures"] for j in s["jours"]) for s in doc["stations"].values())
     par_jour = {o: sum(1 for s in doc["stations"].values()

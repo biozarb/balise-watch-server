@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from datetime import datetime, timezone
@@ -121,6 +122,52 @@ def main() -> int:
     G.publier(Faux, None, stock, JOUR, None, 3600)
     check("une clé, cache court", len(stock.mis) == 1 and stock.mis[0][0] == G.CLE
           and stock.mis[0][2] == "c", str(stock.mis))
+    print("── attente de la collecte réduite, report ──")
+    from datetime import timedelta
+    siestes = []
+
+    class Tardif(Faux):
+        fcst_reduit_key = staticmethod(lambda d: "fcstreduit/x")
+
+    class StockR(Stock):
+        def __init__(self, la_apres, ancien=None):
+            super().__init__(); self.vus = 0; self.la_apres = la_apres; self.ancien = ancien
+
+        def exists(self, cle):
+            self.vus += 1
+            return self.vus > self.la_apres
+
+        def get(self, cle):
+            return json.dumps(self.ancien).encode() if self.ancien else None
+
+    sr = StockR(3)
+    G.publier(Tardif, None, sr, JOUR, None, 3600, dormir=siestes.append)
+    check("collecte en retard : on attend, puis on publie", len(siestes) == 3 and len(sr.mis) == 1,
+          str(siestes))
+    check("module sans clé réduite : aucune attente", G.reduit_present(Faux, None, sr, JOUR) is None)
+    hier = (JOUR - timedelta(days=1)).strftime("%Y-%m-%d")
+    vieux = {"version": 1, "emis": hier, "stations": {
+        "mf:1": {"t0": 0, "speed": [1.0], "dir": [0], "jours": []},
+        "mf:2": {"t0": 0, "speed": [1.0], "dir": [0], "jours": [], "reporte": 1},
+        "pioupiou:1": {"t0": 0, "speed": [99.0], "dir": [0], "jours": []}}}
+    siestes.clear()
+    sr = StockR(10 ** 9, vieux)
+    doc = G.publier(Tardif, None, sr, JOUR, None, 3600, dormir=siestes.append)
+    check("collecte absente : attente bornée à 20 min",
+          sum(siestes) == G.ATTENTE_REDUIT_S, str(sum(siestes)))
+    check("la balise de la veille est reportée, marquée",
+          doc["stations"].get("mf:1", {}).get("reporte") == 1)
+    check("⛔ jamais deux jours de suite", "mf:2" not in doc["stations"])
+    check("une balise recalculée n'est pas remplacée par l'ancienne",
+          doc["stations"]["pioupiou:1"]["speed"][0] != 99.0)
+    check("publié quand même", len(sr.mis) == 1)
+    vieux["emis"] = "2000-01-01"
+    doc = G.publier(Tardif, None, StockR(10 ** 9, vieux), JOUR, None, 3600, dormir=lambda s: None)
+    check("fichier plus vieux que la veille : rien reporté", "mf:1" not in doc["stations"])
+    doc = G.publier(Tardif, None, StockR(0, dict(vieux, emis=hier)), JOUR, None, 3600,
+                    dormir=lambda s: None)
+    check("collecte présente : aucun report", "mf:1" not in doc["stations"])
+
     Faux.prior_poids = staticmethod(lambda root, day, naiss=None: {})
     stock2 = Stock()
     G.publier(Faux, None, stock2, JOUR, None, 3600)
